@@ -68,7 +68,7 @@ jobs:
         working-directory: platforms/ios/ios
         run: |
           if [ -f build.log ]; then
-            grep -m 10 -E "error:|fatal error:" build.log | while IFS= read -r line; do
+            grep -m 80 -E "error:|fatal error:" build.log | while IFS= read -r line; do
               echo "::error::$line"
             done
           fi
@@ -159,7 +159,7 @@ jobs:
         working-directory: platforms/ios/ios
         run: |
           if [ -f build.log ]; then
-            grep -m 10 -E "error:|fatal error:" build.log | while IFS= read -r line; do
+            grep -m 80 -E "error:|fatal error:" build.log | while IFS= read -r line; do
               echo "::error::$line"
             done
           fi

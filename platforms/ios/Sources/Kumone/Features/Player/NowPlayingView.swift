@@ -4075,34 +4075,52 @@ private struct PlayerTitleRow: View {
         // 短歌名只占文字宽度，VIP 跟在字后面。拉成整行会把徽章顶到右侧按钮旁。
         // 长歌名仍占满剩余宽度并滚动，徽章固定在行尾。
         // 居中模式下左侧留一个等宽占位，让文字本身居中，VIP 只跟在文字后面，不参与居中。
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) {
-                if centered, isVIP { VIPBadge(level: vipLevel).hidden() }
-                Text(name)
-                    .font(.system(size: titleSize, weight: .bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                if isVIP { VIPBadge(level: vipLevel) }
-            }
-            HStack(spacing: 6) {
-                if centered, isVIP {
-                    VIPBadge(level: vipLevel)
-                        .hidden()
-                        .layoutPriority(1)
+        Group {
+            if #available(iOS 16.0, *) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        if centered, isVIP { VIPBadge(level: vipLevel).hidden() }
+                        Text(name)
+                            .font(.system(size: titleSize, weight: .bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        if isVIP { VIPBadge(level: vipLevel) }
+                    }
+                    HStack(spacing: 6) {
+                        if centered, isVIP {
+                            VIPBadge(level: vipLevel)
+                                .hidden()
+                                .layoutPriority(1)
+                        }
+                        PlayerMarqueeText(
+                            name,
+                            font: .system(size: titleSize, weight: .bold),
+                            color: .white,
+                            centered: false,
+                            uiFont: .boldSystemFont(ofSize: titleSize),
+                            fillsWidth: true
+                        )
+                        .layoutPriority(0)
+                        if isVIP {
+                            VIPBadge(level: vipLevel)
+                                .layoutPriority(1)
+                        }
+                    }
                 }
-                PlayerMarqueeText(
-                    name,
-                    font: .system(size: titleSize, weight: .bold),
-                    color: .white,
-                    centered: false,
-                    uiFont: .boldSystemFont(ofSize: titleSize),
-                    fillsWidth: true
-                )
-                .layoutPriority(0)
-                if isVIP {
-                    VIPBadge(level: vipLevel)
-                        .layoutPriority(1)
+            } else {
+                // iOS 15 没有 ViewThatFits：固定用可滚动的歌名行。
+                HStack(spacing: 6) {
+                    if centered, isVIP { VIPBadge(level: vipLevel).hidden() }
+                    PlayerMarqueeText(
+                        name,
+                        font: .system(size: titleSize, weight: .bold),
+                        color: .white,
+                        centered: false,
+                        uiFont: .boldSystemFont(ofSize: titleSize),
+                        fillsWidth: true
+                    )
+                    if isVIP { VIPBadge(level: vipLevel) }
                 }
             }
         }
@@ -4230,12 +4248,14 @@ enum ShelfOrientation {
     static func lockLandscape() {
         // iPad 的双栏布局需要跟随设备自由旋转，不做方向锁。
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        guard #available(iOS 16.0, *) else { return }
         guard let scene = activeScene else { return }
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { _ in }
     }
 
     static func unlock() {
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        guard #available(iOS 16.0, *) else { return }
         guard let scene = activeScene else { return }
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: .allButUpsideDown)) { _ in }
     }
