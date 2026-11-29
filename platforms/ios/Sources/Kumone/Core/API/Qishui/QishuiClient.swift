@@ -289,6 +289,15 @@ final class QishuiClient {
         return root
     }
 
+    /// 发请求并返回原始 JSON 与 HTTP 状态码，不按业务码抛错。
+    private func sendProbe(_ request: URLRequest) async throws -> ([String: Any], Int) {
+        let (body, http) = try await send(request)
+        guard let root = body as? [String: Any] else {
+            throw QishuiError(.invalidResponse, "汽水返回结构无法识别")
+        }
+        return (root, http.statusCode)
+    }
+
     private func businessCode(_ root: [String: Any]) -> Int? {
         for key in ["status_code", "error_code", "err_no"] {
             if let code = QishuiFields.int(root[key]), code != 0 { return code }
