@@ -31,6 +31,51 @@ enum QishuiProtocol {
     /// 需要重新登录的业务错误码。
     static let authErrorCodes: Set<Int> = [1000016]
 
+    // MARK: - 车机开放协议
+
+    /// 车机 SDK 的接口前缀与 UA：用于匿名获取整曲媒体（`/media/mget/`）。
+    static let carPrefix = "/api/luna/v1/platform"
+    static let carUserAgent = "LunaOpenSDK/1.0.10"
+
+    /// 车机协议的基础查询串。顺序固定，服务端按位置读取其中几项。
+    static func carQuery(deviceID: String, extras: [String: String] = [:]) -> String {
+        var pairs: [(String, String)] = [
+            ("aid", "765213"),
+            ("app_id", "765213"),
+            ("app_name", "byte_autoservice_lite"),
+            ("version_code", "100010"),
+            ("version_name", "1.0.10"),
+            ("channel", "bydSong"),
+            ("sdk_aid", "753999"),
+            ("caller_name", "luna_open_sdk"),
+            ("sdk_version_code", "100000100"),
+            ("sdk_version_name", "0.0.1"),
+            ("sdk_channel", "Test"),
+            ("vehicle_type", "BYD"),
+            ("device_brand", "BYD"),
+            ("device_type", "BYD"),
+            ("device_platform", "android"),
+            ("resolution", "1920x1080"),
+            ("os_version", "13"),
+            ("ac", "wifi"),
+            ("device_id", deviceID),
+            ("did", deviceID),
+            ("iid", deviceID),
+            ("vehicle_id", "qishui-\(deviceID)"),
+            ("_timestamp", String(Int(Date().timeIntervalSince1970))),
+            ("_nonce", String(UInt16.random(in: 0...UInt16.max))),
+        ]
+        for key in extras.keys.sorted() {
+            if let value = extras[key] { pairs.append((key, value)) }
+        }
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        func encode(_ value: String) -> String {
+            value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+        }
+        return pairs.map { "\(encode($0.0))=\(encode($0.1))" }.joined(separator: "&")
+    }
+
     /// 允许回传给汽水的 Cookie 字段：官网 WKWebView 会写入大量无关 Cookie，
     /// 只保留登录真正需要的这些，避免请求头过大或被风控。
     static let allowedCookieKeys: Set<String> = [

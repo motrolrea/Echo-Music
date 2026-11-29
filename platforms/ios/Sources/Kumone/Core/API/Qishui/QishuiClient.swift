@@ -54,6 +54,86 @@ final class QishuiClient {
         try await signed(method: "POST", path: path, extras: extras, body: body, cookie: cookie)
     }
 
+    // MARK: - 车机开放协议（整曲媒体）
+
+    /// 车机 SDK 的匿名整曲接口：非会员也能拿到整曲（CENC 加密）媒体，
+    /// 下载后用 `QishuiCrypto` 本地解密即可播放整首。PC `track_v2` 对
+    /// 非会员只下发 30 秒试听片段，所以这里作为兜底。
+    func carMediaEntity(trackID: String) async throws -> [String: Any] {
+        let device = QishuiDeviceIdentity.current
+        let token = try await CarTokenStore.shared.token {
+            try await self.fetchCarToken(deviceID: device)
+        }
+        let data = try await carRequest(
+            path: "/media/mget/",
+            deviceID: device,
+            token: token,
+            body: [
+                "media_list": [["id": trackID, "type": "track"]],
+                "card_context": [String: Any](),
+            ]
+        )
+        let mediaList = QishuiFields.objects(data["media_list"])
+        let media = mediaList.first { item in
+            let entity = item["track_entity"] as? [String: Any]
+            let entityID = QishuiFields.text((entity?["base_info"] as? [String: Any])?["id"])
+            let itemID = QishuiFields.text(item["media_id"]) ?? entityID
+            return itemID == trackID
+        } ?? mediaList.first
+        guard let entity = media?["track_entity"] as? [String: Any] else {
+            throw QishuiError(.notPlayable, "汽水没有返回这首歌")
+        }
+        return entity
+    }
+
+    private func fetchCarToken(deviceID: String) async throws -> String {
+        let query = QishuiProtocol.carQuery(deviceID: deviceID, extras: ["trigger_type": "cold_start"])
+        guard let url = URL(string: "https://open.qishui.com\(QishuiProtocol.carPrefix)/client/token/get/?\(query)") else {
+            throw QishuiError(.invalidResponse, "汽水地址无效")
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 15
+        request.setValue(QishuiProtocol.carUserAgent, forHTTPHeaderField: "user-agent")
+        let (body, _) = try await send(request)
+        guard let root = body as? [String: Any] else {
+            throw QishuiError(.invalidResponse, "汽水令牌响应无法识别")
+        }
+        let data = root["data"] as? [String: Any] ?? root
+        guard let token = data["client_token"] as? String, !token.isEmpty else {
+            throw QishuiError(.invalidResponse, "汽水没有返回客户端令牌")
+        }
+        return token
+    }
+
+    private func carRequest(path: String, deviceID: String, token: String,
+                            body: [String: Any]) async throws -> [String: Any] {
+        let query = QishuiProtocol.carQuery(deviceID: deviceID)
+        guard let url = URL(string: "https://open.douyin.com\(QishuiProtocol.carPrefix)\(path)?\(query)") else {
+            throw QishuiError(.invalidResponse, "汽水接口地址无效")
+        }
+        var payload = body
+        payload["common_params"] = body["common_params"] ?? [String: Any]()
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 20
+        request.setValue(QishuiProtocol.carUserAgent, forHTTPHeaderField: "user-agent")
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.setValue(token, forHTTPHeaderField: "access-token")
+        request.httpBody = try jsonData(payload)
+        let (json, _) = try await send(request)
+        guard let root = json as? [String: Any] else {
+            throw QishuiError(.invalidResponse, "汽水返回结构无法识别")
+        }
+        if let code = QishuiFields.text(root["err_no"]), code != "0" {
+            await CarTokenStore.shared.invalidate()
+            throw QishuiError(.unavailable, "汽水拒绝了这个请求", upstreamCode: code)
+        }
+        guard let data = root["data"] as? [String: Any] else {
+            throw QishuiError(.invalidResponse, "汽水返回缺少 data")
+        }
+        return data
+    }
+
     /// Unauthenticated GET used while resolving a play-info URL.
     func raw(_ url: URL) async throws -> (Any, HTTPURLResponse) {
         var request = URLRequest(url: url)
@@ -250,4 +330,20 @@ final class QishuiClient {
             throw QishuiError(.invalidResponse, "汽水请求无法序列化")
         }
     }
+}
+
+/// 车机协议的匿名客户端令牌缓存（进程内复用，失效时清空）。
+private actor CarTokenStore {
+    static let shared = CarTokenStore()
+
+    private var cached: String?
+
+    func token(_ fetch: () async throws -> String) async throws -> String {
+        if let cached { return cached }
+        let value = try await fetch()
+        cached = value
+        return value
+    }
+
+    func invalidate() { cached = nil }
 }

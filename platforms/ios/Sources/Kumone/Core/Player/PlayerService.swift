@@ -2950,9 +2950,15 @@ final class PlayerService: ObservableObject {
         }
         // 上报的秒数绝不能超过这首歌的真实长度：一旦超过，服务端会认为
         // 数据异常并丢弃，表现为「听歌时长不加」甚至历史记录被清空。
+        // 上报秒数以上「实际播放的音频长度」为上限，而不是曲库元数据长度：
+        // 汽水会员歌、试听片段等情况下媒体只有 30 秒，按 189 秒上报会被网易云
+        // 判定为异常数据，表现为听歌时长不增加、当天的记录被丢弃。
+        let mediaSeconds = engine.currentItem?.duration.seconds ?? 0
+        let cap = mediaSeconds.isFinite && mediaSeconds > 1 ? mediaSeconds : duration
         let reported: Int
-        if total > 0 {
-            reported = min(completed ? max(total, played) : played, total)
+        if cap > 0 {
+            let ceiling = Int(cap.rounded())
+            reported = min(completed ? max(ceiling, played) : played, ceiling)
         } else {
             reported = played
         }

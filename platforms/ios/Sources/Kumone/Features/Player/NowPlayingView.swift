@@ -79,7 +79,8 @@ struct NowPlayingView: View {
 
                 #if os(iOS)
                 // 唱片架只提供横屏布局：即使旋转还没完成，也先按横屏排。
-                // 嵌入 iPad 右栏时同样尊重设置里选中的播放器模式，不再锁死成唱片架。
+                // 宽屏（iPad / 横屏）也要按设置里选的播放器模式切换版式，
+                // 以前所有非唱片架模式都落到同一个 regularLayout，看起来"都一样"。
                 if settings.nowPlayingMode == .shelf {
                     shelfLandscapeLayout(size: geo.size)
                 } else if phoneLandscape {
@@ -87,7 +88,7 @@ struct NowPlayingView: View {
                 } else if isCompact {
                     compactLayout(size: geo.size)
                 } else {
-                    regularLayout(size: geo.size)
+                    wideLayout(size: geo.size)
                 }
                 #else
                 if phoneLandscape {
@@ -465,6 +466,30 @@ struct NowPlayingView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 8)
+    }
+
+    /// 宽屏版式：经典模式沿用双栏，其余模式各用自己的一套排版。
+    /// 之前 iPad 上除唱片架外都走同一个 regularLayout，切换模式看不出区别。
+    @ViewBuilder
+    private func wideLayout(size: CGSize) -> some View {
+        #if os(iOS)
+        switch settings.nowPlayingMode {
+        case .classic:
+            regularLayout(size: size)
+        case .immersive:
+            immersiveCompactLayout(size: size)
+        case .minimal:
+            minimalCompactLayout(size: size)
+        case .lyrics, .amll:
+            amllCompactLayout(size: size)
+        case .vinyl:
+            vinylCompactLayout(size: size)
+        case .shelf:
+            shelfLandscapeLayout(size: size)
+        }
+        #else
+        regularLayout(size: size)
+        #endif
     }
 
     private func regularLayout(size: CGSize) -> some View {

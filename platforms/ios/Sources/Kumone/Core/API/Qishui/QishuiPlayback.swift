@@ -84,6 +84,15 @@ enum QishuiPlayback {
             candidates.append(source)
         }
 
+        // 车机 SDK 的整曲媒体：非会员也能拿到完整的 CENC 加密音源，
+        // 下载后本地解密即可整首播放（PC track_v2 对非会员只给 30 秒）。
+        if let carEntity = try? await QishuiClient.shared.carMediaEntity(trackID: trackID),
+           let player = carEntity["player_info"] as? [String: Any],
+           let source = try? await resolve(player: player, requested: requested) {
+            if !source.preview { return source }
+            candidates.append(source)
+        }
+
         // 匿名 Web 的 track_v2（与 Coda 相同的来源，不涉及任何第三方签名）：
         // 未登录时通常只给试听，但它偶尔能拿到完整的明文流，作为优先候补。
         if let webPlayer = await webPlayerInfo(trackID: trackID),
