@@ -2880,10 +2880,13 @@ private struct CompactQueueRow: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(track.name)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.9))
-                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(track.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .lineLimit(1)
+                        if track.isVIP { VIPBadge() }
+                    }
                     Text(track.artistNames)
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.48))
@@ -3590,10 +3593,13 @@ private struct MinimalQueueRow: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(track.name)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(isCurrent ? Theme.accent : .primary)
-                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(track.name)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(isCurrent ? Theme.accent : .primary)
+                            .lineLimit(1)
+                        if track.isVIP { VIPBadge() }
+                    }
                     Text(track.artistNames)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)

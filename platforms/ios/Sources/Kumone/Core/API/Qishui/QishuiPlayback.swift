@@ -86,6 +86,7 @@ enum QishuiPlayback {
         let isVIP = await MainActor.run { QishuiSessionStore.shared.isVIP }
         var candidates: [AudioSource] = []
         var trace: [String] = []
+        trace.append("登录状态：\(credential == nil ? "未登录" : "已登录") · 汽水会员=\(isVIP ? "是" : "否")")
 
         // 会员的 PC 接口才是最优音质；非会员先走车机，避免把 30 秒试听
         // 当成整曲返回后反复换源。
@@ -140,7 +141,7 @@ enum QishuiPlayback {
             return RouteResult(source: nil, notes: ["登录 PC：未登录，跳过"])
         }
         guard let entity = try? await QishuiCatalogService.trackEntity(id: trackID, credential: credential) else {
-            return RouteResult(source: nil, notes: ["登录 PC：track_v2 请求失败"])
+            return RouteResult(source: nil, notes: ["登录 PC：track_v2 请求失败（签名服务或网络）"])
         }
         guard let player = entity["player_info"] as? [String: Any] else {
             return RouteResult(source: nil, notes: ["登录 PC：没有 player_info（\(entity.keys.sorted().joined(separator: ","))）"])
@@ -153,11 +154,34 @@ enum QishuiPlayback {
                                   expectedDuration: TimeInterval) async -> RouteResult {
         do {
             let entity = try await QishuiClient.shared.carMediaEntity(trackID: trackID)
-            guard let player = entity["player_info"] as? [String: Any] else {
-                return RouteResult(source: nil, notes: ["车机：没有 player_info（\(entity.keys.sorted().joined(separator: ","))）"])
+            var notes: [String] = []
+            // 车机也会把会员限制写得很清楚：SVIP 专属歌只下发试听片段。
+            if let commerce = entity["commerce_info"] as? [String: Any] {
+                let condition = QishuiFields.text(commerce["playable_condition"]) ?? "-"
+                let icon = QishuiFields.text((commerce["icon_info"] as? [String: Any])?["type"]) ?? "-"
+                notes.append("车机会员限制：\(condition) · 图标=\(icon)")
             }
-            return await resolve(player: player, requested: requested,
-                                 expectedDuration: expectedDuration, label: "车机")
+            if let display = entity["display_info"] as? [String: Any],
+               let items = display["card_items"] as? [[String: Any]] {
+                var texts: [String] = []
+                for item in items {
+                    let card = item["entity"] as? [String: Any]
+                    let cover = card?["cover"] as? [String: Any]
+                    if let contents = (cover?["text"] as? [String: Any])?["contents"] as? [String] {
+                        texts.append(contentsOf: contents)
+                    }
+                }
+                if !texts.isEmpty {
+                    notes.append("车机提示：\(texts.joined(separator: " / "))")
+                }
+            }
+            guard let player = entity["player_info"] as? [String: Any] else {
+                notes.append("车机：没有 player_info（\(entity.keys.sorted().joined(separator: ","))）")
+                return RouteResult(source: nil, notes: notes)
+            }
+            let result = await resolve(player: player, requested: requested,
+                                       expectedDuration: expectedDuration, label: "车机")
+            return RouteResult(source: result.source, notes: notes + result.notes)
         } catch {
             return RouteResult(source: nil, notes: ["车机失败：\(error.localizedDescription)"])
         }
@@ -378,6 +402,11 @@ enum QishuiPlayback {
                 }
             }
             notes.append("\(label) \(variant)：\(candidates.count) 个地址")
+            for candidate in candidates.prefix(6) {
+                let estimate = durationEstimate(size: candidate.size, bitrate: candidate.bitrate)
+                let estimateText = estimate.map { String(format: "%.1f", $0) } ?? "?"
+                notes.append("   \(candidate.tier.lxToken) \(candidate.codec) br=\(candidate.bitrate) size=\(candidate.size) 估算=\(estimateText) 秒")
+            }
             guard !candidates.isEmpty else { continue }
             let allowed = candidates.filter { $0.tier.rawValue <= requested.rawValue }
             let pool = allowed.isEmpty ? candidates : allowed

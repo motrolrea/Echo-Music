@@ -2030,6 +2030,17 @@ final class PlayerService: ObservableObject {
             if audioSeconds.isFinite, audioSeconds > 0, audioSeconds <= 35, track.duration >= 60,
                (self.previewRejects[track.playbackKey]?.count ?? 0) < 3 {
                 self.previewRejects[track.playbackKey, default: []].insert(url.absoluteString)
+                DiagnosticLogStore.shared.append(
+                    level: .warning, category: "播放音源",
+                    message: "检测到试听片段，准备换源",
+                    detail: [
+                        "歌曲：\(track.name) · \(track.artistNames)",
+                        String(format: "音频实际时长：%.1f 秒", audioSeconds),
+                        "曲库时长：\(Int(track.duration)) 秒",
+                        "来源：\(sourceLabelSnapshot ?? "-")",
+                        "地址：\(urlHost) · .\(urlExtension)",
+                    ].joined(separator: "\n")
+                )
                 ToastCenter.shared.show("音源返回的是试听片段，正在换源重试")
                 self.startPlaying(track, indexUnchanged: true, resumeAt: nil, preserveTrackQualityOverride: true)
                 return

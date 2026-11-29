@@ -231,9 +231,16 @@ enum QishuiMapping {
         artists = artists.filter { !$0.name.isEmpty }
 
         let album = AlbumRef(id: albumID, name: albumName, picUrl: albumCover)
+        // `only_vip_download` 几乎每首都有，不能当会员标识；
+        // `only_vip_playable` 才是「必须会员才能听」的汽水歌曲。
+        let labelInfo = QishuiFields.dictionary(object["label_info"])
+        let vipOnly = QishuiFields.bool(labelInfo?["only_vip_playable"])
+            || QishuiFields.bool(labelInfo?["only_vip_play"])
+        var metadata: [String: String] = ["songmid": rawID]
+        if vipOnly { metadata["vip"] = "1" }
         return Track(id: id, name: name, artists: artists, album: album,
                      durationMS: max(0, duration), source: "sd",
-                     sourceMetadata: ["songmid": rawID])
+                     sourceMetadata: metadata)
     }
 
     static func coverURL(_ value: Any?) -> String? { QishuiFields.imageURL(value) }

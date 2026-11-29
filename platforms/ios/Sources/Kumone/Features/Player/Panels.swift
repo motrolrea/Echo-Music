@@ -256,10 +256,13 @@ private struct QueueRow: View {
                     .frame(width: 36, height: 36)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(track.name)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(isCurrent ? Theme.accent : .primary)
-                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Text(track.name)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(isCurrent ? Theme.accent : .primary)
+                            .lineLimit(1)
+                        if track.isVIP { VIPBadge() }
+                    }
                     Text(track.artistNames)
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
