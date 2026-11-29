@@ -651,6 +651,9 @@ final class PlayerService: ObservableObject {
     private var isRestoringSeek = false
     /// URLs already found to be 30-second previews, per track, so the re-resolve asks for another one.
     private var previewRejects: [String: Set<String>] = [:]
+    /// 同一首歌最近的解析时间。汽水试听/解密每次都会生成本地新地址，基于 URL 的去重拦不住，
+    /// 这里用次数上限兜底，避免「解析 → 播放失败 → 再解析」的循环拖垮 CPU。
+    private var resolveBursts: [String: [Date]] = [:]
     /// URLs that failed inside AVPlayer (HTTP error, HTML body, unreadable stream): excluded when re-resolving.
     private var playbackRejects: [String: Set<String>] = [:]
     /// Observes the current item; a failed item must trigger a source switch instead of a silent stop.
@@ -1612,6 +1615,28 @@ final class PlayerService: ObservableObject {
         guard !Task.isCancelled, generation == resolveGeneration else { return }
         // 每次重新解析都从「未在续播窗口」开始，避免上一次失败的 seek 让标志位卡住。
         isRestoringSeek = false
+        // 同一首歌 30 秒内被反复解析时强制停下：试听/解密每次都是新地址，URL 去重会失效。
+        let burstKey = track.playbackKey
+        let burstNow = Date()
+        var recentResolves = resolveBursts[burstKey] ?? []
+        recentResolves.removeAll { burstNow.timeIntervalSince($0) > 30 }
+        recentResolves.append(burstNow)
+        resolveBursts[burstKey] = recentResolves
+        if resolveBursts.count > 50 {
+            resolveBursts = resolveBursts.filter { _, stamps in
+                stamps.contains { burstNow.timeIntervalSince($0) <= 30 }
+            }
+        }
+        if recentResolves.count > 6 {
+            DiagnosticLogStore.shared.append(
+                level: .error, category: "播放音源",
+                message: "《\(track.name)》30 秒内反复解析 \(recentResolves.count) 次，已停止自动换源",
+                detail: "试听/解密地址每次都不同，URL 去重失效；请检查音源或稍后手动重播。"
+            )
+            ToastCenter.shared.show("音源反复返回试听片段，已停止自动换源")
+            isPlaying = false
+            return
+        }
         let resolveStartedAt = Date()
         let quality = requestedQuality.rawValue
 #if os(macOS)

@@ -119,12 +119,19 @@ enum LockScreenAnimatedArtwork {
             writer.startSession(atSourceTime: .zero)
 
             let fps: Int32 = 24
-            let frames = 96
+            // 6 秒一个完整循环，接近 QQ 音乐动态封面的节奏（原来是 4 秒）。
+            let frames = 144
             let imageWidth = CGFloat(cgImage.width)
             let imageHeight = CGFloat(cgImage.height)
             let fill = max(CGFloat(width) / imageWidth, CGFloat(height) / imageHeight)
             for index in 0..<frames {
-                while !input.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.004) }
+                // 写入器失败时不要无限忙等，最多等 2 秒就收工，避免占满 CPU。
+                var waited = 0.0
+                while !input.isReadyForMoreMediaData && waited < 2 {
+                    Thread.sleep(forTimeInterval: 0.004)
+                    waited += 0.004
+                }
+                guard input.isReadyForMoreMediaData else { break }
                 guard let pool = adaptor.pixelBufferPool else { break }
                 var buffer: CVPixelBuffer?
                 CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
@@ -138,15 +145,17 @@ enum LockScreenAnimatedArtwork {
                     bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
                     // A full breathing cycle (in and back out) makes the loop seamless.
                     let phase = 0.5 - 0.5 * cos(2 * Double.pi * Double(index) / Double(frames))
-                    let zoom = fill * CGFloat(1.0 + 0.07 * phase)
+                    // 推近幅度从 7% 提到 14%，并叠加轻微上下漂移，锁屏上才能明显看出「动态」。
+                    let zoom = fill * CGFloat(1.0 + 0.14 * phase)
                     let drawWidth = imageWidth * zoom
                     let drawHeight = imageHeight * zoom
+                    let drift = CGFloat(height) * 0.02 * CGFloat(sin(2 * Double.pi * Double(index) / Double(frames)))
                     context.interpolationQuality = .high
                     // CGContext 的原点在左下，直接画进像素缓冲会上下颠倒。
                     context.translateBy(x: 0, y: CGFloat(height))
                     context.scaleBy(x: 1, y: -1)
                     context.draw(cgImage, in: CGRect(x: (CGFloat(width) - drawWidth) / 2,
-                                                     y: (CGFloat(height) - drawHeight) / 2,
+                                                     y: (CGFloat(height) - drawHeight) / 2 + drift,
                                                      width: drawWidth, height: drawHeight))
                 }
                 CVPixelBufferUnlockBaseAddress(buffer, [])

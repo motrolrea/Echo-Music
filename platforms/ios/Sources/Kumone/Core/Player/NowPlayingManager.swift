@@ -301,6 +301,17 @@ final class NowPlayingManager {
         for (name, artwork) in artworks {
             if let key = keys.first(where: { $0.lowercased().contains(name) }) { info[key] = artwork }
         }
+        DiagnosticLogStore.shared.append(
+            level: artworks.isEmpty ? .warning : .info,
+            category: "动态封面",
+            message: artworks.isEmpty ? "动态封面未生成，锁屏只显示静态封面" : "动态封面已交给系统",
+            detail: [
+                "歌曲：\(track.name)",
+                "系统支持：\(keys.isEmpty ? "无（当前系统不支持动态封面）" : keys.joined(separator: ", "))",
+                "已生成：\(artworks.isEmpty ? "无" : artworks.keys.sorted().joined(separator: ", "))",
+                "低分辨率：\(settings.lockScreenAnimatedArtworkLowResolution ? "是" : "否")"
+            ].joined(separator: "\n")
+        )
         if external == nil { MPNowPlayingInfoCenter.default().nowPlayingInfo = info }
     }
 

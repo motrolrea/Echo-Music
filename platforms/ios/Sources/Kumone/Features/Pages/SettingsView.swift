@@ -711,6 +711,11 @@ struct SettingsView: View {
         .frame(width: 440, height: 520)
 #endif
         .task {
+            DiagnosticLogStore.shared.append(
+                level: .info, category: "设置",
+                message: "设置页已打开",
+                detail: "动态封面：\(settings.lockScreenImmersiveArtwork ? "开" : "关")，自动播放：\(settings.lockScreenAnimatedArtworkAutoPlay ? "开" : "关")"
+            )
             updateCacheSize()
             backupStore.startAutomaticBackup()
         }
