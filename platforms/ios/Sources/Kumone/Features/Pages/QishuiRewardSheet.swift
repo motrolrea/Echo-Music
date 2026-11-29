@@ -121,7 +121,7 @@ struct QishuiRewardSheet: View {
             Text("今日任务")
                 .font(.headline)
             if service.tasks.isEmpty {
-                Text(service.isLoading ? "正在读取…" : "没有读取到任务，可能登录态失效或被风控，详情见诊断日志。")
+                Text(service.isLoading ? "正在读取…" : "没有读取到任务。汽水对任务接口有设备风控，升级后请先退出汽水账号再扫码登录一次（新版会保留设备指纹 Cookie），然后下拉刷新。详情见「设置 → 诊断日志」。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 12)

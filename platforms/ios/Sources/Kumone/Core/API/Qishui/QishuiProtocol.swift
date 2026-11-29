@@ -81,6 +81,8 @@ enum QishuiProtocol {
     static let allowedCookieKeys: Set<String> = [
         "sessionid", "sessionid_ss", "sid_guard", "sid_tt", "uid_tt", "uid_tt_ss",
         "ssid_ucp_v1", "session_tlb_tag", "passport_csrf_token", "passport_csrf_token_default",
+        // 风控标识：任务/福利接口带登录态时会校验这些设备指纹 Cookie。
+        "ttwid", "odin_tt", "s_v_web_id", "msToken", "passport_auth_status",
     ]
 
     // MARK: - 查询参数
@@ -165,11 +167,20 @@ enum QishuiProtocol {
         }
     }
 
-    /// 只保留登录必需的 Cookie 字段。
-    static func accountCookie(_ cookie: String) -> String {
+    /// 只保留登录必需的 Cookie 字段；`excluding` 用于探测时临时去掉某些字段。
+    static func accountCookie(_ cookie: String, excluding: Set<String> = []) -> String {
         let dictionary = cookieDictionary(cookie)
-            .filter { allowedCookieKeys.contains($0.key) && !$0.value.isEmpty }
+            .filter { allowedCookieKeys.contains($0.key) && !$0.value.isEmpty && !excluding.contains($0.key) }
         return cookieHeader(dictionary)
+    }
+
+    /// 抖音 passport 的 CSRF 令牌：带了 `passport_csrf_token` Cookie 就必须配同名请求头。
+    static func csrfToken(_ cookie: String) -> String? {
+        let values = cookieDictionary(cookie)
+        for key in ["passport_csrf_token", "passport_csrf_token_default"] {
+            if let value = values[key], !value.isEmpty { return value }
+        }
+        return nil
     }
 
     /// 从 Cookie 串里取登录态；没有有效 `sessionid` 视为未登录。

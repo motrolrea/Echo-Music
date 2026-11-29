@@ -41,19 +41,33 @@ final class QishuiRewardService: ObservableObject {
 
         var notes: [String] = []
 
-        // 带登录态时这两个接口会被风控拦（1000006 / HTTP 400），
-        // 依次尝试「签名 → 普通 → 匿名」，把每种结果都写进日志。
+        // 带登录态时这两个接口会被风控拦（1000006 / HTTP 400）。
+        // 依次尝试「普通 → 配 CSRF 头 → 去掉 CSRF Cookie → 匿名 → 签名」，
+        // 把每种结果的 HTTP 码、业务码和原始返回都写进日志。
+        let csrfHeaders: [String: String] = QishuiProtocol.csrfToken(cookie)
+            .map { ["X-CSRF-Token": $0] } ?? [:]
+        let cookieWithoutCSRF = QishuiProtocol.accountCookie(
+            cookie, excluding: ["passport_csrf_token", "passport_csrf_token_default"])
         let receiveAttempts: [(String, () async throws -> ([String: Any], Int))] = [
-            ("receive 签名POST", {
-                try await QishuiClient.shared.probeSigned(
-                    method: "POST", path: "/luna/ads/reward/receive", body: [:], cookie: cookie)
-            }),
             ("receive 普通POST", {
                 try await QishuiClient.shared.probePost(
                     path: "/luna/ads/reward/receive", body: [:], cookie: cookie)
             }),
+            ("receive 普通POST+CSRF", {
+                try await QishuiClient.shared.probePost(
+                    path: "/luna/ads/reward/receive", body: [:], cookie: cookie,
+                    extraHeaders: csrfHeaders)
+            }),
+            ("receive 普通POST 无csrfCookie", {
+                try await QishuiClient.shared.probePost(
+                    path: "/luna/ads/reward/receive", body: [:], cookie: cookieWithoutCSRF)
+            }),
             ("receive 匿名POST", {
                 try await QishuiClient.shared.probePost(path: "/luna/ads/reward/receive", body: [:])
+            }),
+            ("receive 签名POST", {
+                try await QishuiClient.shared.probeSigned(
+                    method: "POST", path: "/luna/ads/reward/receive", body: [:], cookie: cookie)
             }),
         ]
         let hasEntitlement: ([String: Any]) -> Bool = { root in
@@ -69,17 +83,27 @@ final class QishuiRewardService: ObservableObject {
                 try await QishuiClient.shared.probeGet(
                     path: "/luna/treasure/task/view", cookie: cookie)
             }),
+            ("task/view 普通GET+CSRF", {
+                try await QishuiClient.shared.probeGet(
+                    path: "/luna/treasure/task/view", cookie: cookie,
+                    extraHeaders: csrfHeaders)
+            }),
+            ("task/view 普通GET 无csrfCookie", {
+                try await QishuiClient.shared.probeGet(
+                    path: "/luna/treasure/task/view", cookie: cookieWithoutCSRF)
+            }),
+            ("entrance/config 普通GET", {
+                try await QishuiClient.shared.probeGet(
+                    path: "/luna/treasure/entrance/config", cookie: cookie)
+            }),
+            ("entrance/config 普通GET+CSRF", {
+                try await QishuiClient.shared.probeGet(
+                    path: "/luna/treasure/entrance/config", cookie: cookie,
+                    extraHeaders: csrfHeaders)
+            }),
             ("task/view 签名GET", {
                 try await QishuiClient.shared.probeSigned(
                     method: "GET", path: "/luna/treasure/task/view", cookie: cookie)
-            }),
-            ("task/view 普通POST", {
-                try await QishuiClient.shared.probePost(
-                    path: "/luna/treasure/task/view", body: [:], cookie: cookie)
-            }),
-            ("task/view 签名POST", {
-                try await QishuiClient.shared.probeSigned(
-                    method: "POST", path: "/luna/treasure/task/view", body: [:], cookie: cookie)
             }),
         ]
         if let root = await Self.firstSuccess(viewAttempts, notes: &notes) {
@@ -91,7 +115,11 @@ final class QishuiRewardService: ObservableObject {
         }
 
         if entitlement == nil && tasks.isEmpty {
-            statusMessage = "汽水没有返回福利信息，请查看诊断日志"
+            if notes.contains(where: { $0.contains("HTTP 400") || $0.contains("status=1000006") }) {
+                statusMessage = "汽水只对官方 App 开放任务接口，这里读不到任务"
+            } else {
+                statusMessage = "汽水没有返回福利信息，请查看诊断日志"
+            }
         }
         DiagnosticLogStore.shared.append(
             level: .info, category: "汽水福利",
@@ -119,16 +147,20 @@ final class QishuiRewardService: ObservableObject {
             ("签名带路径", ["common_args": commonArgs, "do_action_path": task.actionPath], true),
         ]
         var notes = ["任务：\(task.type) · \(task.title)", "路径：\(path)"]
+        let csrfHeaders: [String: String] = QishuiProtocol.csrfToken(cookie)
+            .map { ["X-CSRF-Token": $0] } ?? [:]
         for (index, attempt) in attempts.enumerated() {
             let (label, body, signed) = attempt
             do {
                 let response: ([String: Any], Int)
                 if signed {
                     response = try await QishuiClient.shared.probeSigned(
-                        method: "POST", path: path, body: body, cookie: cookie)
+                        method: "POST", path: path, body: body, cookie: cookie,
+                        extraHeaders: csrfHeaders)
                 } else {
                     response = try await QishuiClient.shared.probePost(
-                        path: path, body: body, cookie: cookie)
+                        path: path, body: body, cookie: cookie,
+                        extraHeaders: csrfHeaders)
                 }
                 let (root, code) = response
                 let status = QishuiFields.int(root["status_code"]) ?? -1
