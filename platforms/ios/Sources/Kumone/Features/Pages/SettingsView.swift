@@ -62,6 +62,7 @@ struct SettingsView: View {
     @State private var settingsPage: SettingsCategory?
 
     var body: some View {
+        let _ = markSettings("body 开始")
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
 #if os(iOS)
@@ -710,6 +711,9 @@ struct SettingsView: View {
 #if os(macOS)
         .frame(width: 440, height: 520)
 #endif
+        .onAppear {
+            markSettings("onAppear")
+        }
         .task {
             DiagnosticLogStore.shared.append(
                 level: .info, category: "设置",
@@ -911,11 +915,19 @@ struct SettingsView: View {
         }
     }
 
+    /// 把设置页的构建进度写进崩溃现场文件，崩溃后能定位到具体分组。
+    private func markSettings(_ text: String) {
+        #if os(iOS)
+        CrashCatcher.mark(text)
+        #endif
+    }
+
     @ViewBuilder
     private func settingsGroup<Content: View>(
         _ title: String,
         @ViewBuilder content: () -> Content
     ) -> some View {
+        let _ = markSettings("分组 \(title)")
         let isExpanded = expandedSettings.contains(title) || !settingsQuery.isEmpty
         if isSettingsGroupVisible(title) {
             VStack(alignment: .leading, spacing: 0) {

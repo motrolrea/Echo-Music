@@ -38,6 +38,7 @@ final class MoumusicAppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        CrashCatcher.install()
         BGTaskScheduler.shared.register(
             forTaskWithIdentifier: Self.providerRefreshIdentifier,
             using: nil

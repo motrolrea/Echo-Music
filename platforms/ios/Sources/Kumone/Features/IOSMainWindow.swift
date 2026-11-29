@@ -104,7 +104,10 @@ public struct IOSMainWindow: View {
                 }
 
             }
-            .onChange(of: selectedTab) { _ in Haptics.tap() }
+            .onChange(of: selectedTab) { _ in
+                Haptics.tap()
+                CrashCatcher.mark("选中 tab \(String(describing: selectedTab))")
+            }
             .onChange(of: bilibiliActive) { active in
                 guard active, settings.bilibiliMode != .disabled else { return }
                 if selectedTab == .explore || selectedTab == .playlists {
