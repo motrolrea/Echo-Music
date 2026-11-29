@@ -261,7 +261,7 @@ private struct QueueRow: View {
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(isCurrent ? Theme.accent : .primary)
                             .lineLimit(1)
-                        if track.isVIP { VIPBadge() }
+                        if track.isVIP { VIPBadge(level: track.vipLevel) }
                     }
                     Text(track.artistNames)
                         .font(.system(size: 11))

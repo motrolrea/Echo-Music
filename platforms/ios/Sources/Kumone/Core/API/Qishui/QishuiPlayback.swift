@@ -350,6 +350,18 @@ enum QishuiPlayback {
                                 label: String) async -> RouteResult {
         var notes: [String] = []
         notes.append("\(label)：player 字段 [\(player.keys.sorted().joined(separator: ","))]")
+        // 登录后的 PC track_v2 有时把 `video_model` / `url_player_info` 直接放在
+        // player 顶层（没有 full/preview 子对象）。把它归一成 full 再走同一套解析，
+        // 否则只能靠兜底扫描，会员账号拿到的整曲会被当成试听。
+        var player = player
+        if player["full"] == nil, player["preview"] == nil,
+           player["video_model"] != nil || player["url_player_info"] != nil {
+            var info: [String: Any] = [:]
+            if let value = player["video_model"] { info["video_model"] = value }
+            if let value = player["url_player_info"] { info["url_player_info"] = value }
+            player = ["full": ["video_model_info": info]]
+            notes.append("\(label)：扁平 player_info 已按 full 解析")
+        }
         // 先记住试听候选，最后没有整曲才回退到它。
         var previewFallback: AudioSource?
         for variant in ["full", "preview"] {

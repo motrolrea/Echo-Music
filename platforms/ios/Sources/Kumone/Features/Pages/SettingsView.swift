@@ -122,7 +122,7 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Toggle("账号模式下用第三方音源播放会员歌曲", isOn: $vipThirdPartyFallback)
-                Text("仅在播放来源为「账号音源（官方）」、账号不是会员、而歌曲需要会员时生效；会员账号始终使用账号音源播放会员歌曲。")
+                Text("仅在播放来源为「账号音源（官方）」、账号不是会员、而歌曲需要会员时生效；会员账号始终使用账号音源播放会员歌曲。汽水只返回试听片段时，会自动尝试第三方音源补完整版。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Toggle("拔出耳机自动暂停", isOn: $settings.autoPauseOnRouteChange)
@@ -249,11 +249,6 @@ struct SettingsView: View {
                 Text("选择播放页的布局风格；沉浸、经典、简洁、歌词、唱片和唱片架互不覆盖。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Toggle("锁屏沉浸封面", isOn: $settings.lockScreenImmersiveArtwork)
-                Text("开启后向系统媒体中心提供高分辨率封面；锁屏展开播放器时，iOS 会按系统规则显示类似 Apple Music 的沉浸式封面。关闭后仍保留普通小封面。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
                 Button {
                     showPlayerLayoutEditor = true
                 } label: {
@@ -263,6 +258,38 @@ struct SettingsView: View {
                 Text("来自 Beans 的组件布局机制：封面、歌曲信息、歌词、进度、音量和播放控制可分别调整，并按播放器模式单独保存。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            settingsGroup("锁屏动态封面") {
+                Toggle("动态锁屏封面", isOn: $settings.lockScreenImmersiveArtwork)
+                Text("iOS 26 起，锁屏和控制中心的正在播放区域可以播放一段循环视频。开启后会使用当前封面生成缓慢缩放的动画；低电量、低数据、机身过热、降低动态效果或关闭系统「自动播放动态图片」时，只显示静态封面。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle("自动播放动态图片", isOn: $settings.lockScreenAnimatedArtworkAutoPlay)
+                    .disabled(!settings.lockScreenImmersiveArtwork)
+                Text("关闭后只提供高清静态封面，不生成也不播放循环视频，更省电。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("低分辨率", isOn: $settings.lockScreenAnimatedArtworkLowResolution)
+                    .disabled(!settings.lockScreenImmersiveArtwork || !settings.lockScreenAnimatedArtworkAutoPlay)
+                Text("用 480×640 / 720×720 生成动态封面，生成更快、占用更小；高清为 720×960 / 960×960。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if #available(iOS 26.0, *) {
+                    Button {
+                        LockScreenAnimatedArtwork.clearCache()
+                        ToastCenter.shared.show("已清除动态封面缓存")
+                    } label: {
+                        Label("清除动态封面缓存", systemImage: "trash")
+                    }
+                    .frame(minHeight: 44)
+                } else {
+                    Text("当前系统低于 iOS 26，锁屏动态封面不会生效。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             settingsGroup("壁纸设置") {
@@ -986,7 +1013,7 @@ struct SettingsView: View {
 
         var summary: String {
             switch self {
-            case .appearance: return "主题、播放器、壁纸设置、歌词显示、刷新率"
+            case .appearance: return "主题、播放器、锁屏动态封面、壁纸设置、歌词显示、刷新率"
             case .playback: return "音源与音质、播放设置、LX 音源"
             case .accounts: return "账号登录、同步、哔哩哔哩"
             case .about: return "缓存与备份、反馈、诊断、关于"
@@ -996,7 +1023,7 @@ struct SettingsView: View {
         var groups: [String] {
             switch self {
             case .appearance:
-                return ["界面与颜色", "主题模式", "播放器模式", "壁纸设置", "播放器氛围", "歌词显示", "显示与性能"]
+                return ["界面与颜色", "主题模式", "播放器模式", "锁屏动态封面", "壁纸设置", "播放器氛围", "歌词显示", "显示与性能"]
             case .playback:
                 return ["音源与音质", "播放设置", "LX 音源"]
             case .accounts:
@@ -1015,6 +1042,7 @@ struct SettingsView: View {
         "LX 音源": "lx user api 脚本 导入",
         "主题模式": "深色 浅色 外观 颜色",
         "播放器模式": "唱片 布局 封面",
+        "锁屏动态封面": "锁屏 动态 封面 动画 自动播放 低分辨率 清晰度 控制中心",
         "壁纸设置": "动态壁纸 自定义壁纸 图片背景 metal 流体 云层 背景 同步",
         "播放器氛围": "氛围 背景 光效",
         "歌词显示": "逐字 偏移 注音 翻译 同步",

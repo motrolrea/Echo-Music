@@ -439,6 +439,8 @@ final class SettingsManager: ObservableObject {
         #if os(iOS)
         static let nowPlayingMode = "settings.nowPlayingMode"
         static let lockScreenImmersiveArtwork = "settings.lockScreenImmersiveArtwork"
+        static let lockScreenAnimatedAutoPlay = "settings.lockScreenAnimatedAutoPlay"
+        static let lockScreenAnimatedLowResolution = "settings.lockScreenAnimatedLowResolution"
         #endif
         static let showTranslation = "settings.showLyricsTranslation"
         static let showRomaji = "settings.showLyricsRomaji"
@@ -486,6 +488,25 @@ final class SettingsManager: ObservableObject {
     @Published var lockScreenImmersiveArtwork: Bool {
         didSet {
             UserDefaults.standard.set(lockScreenImmersiveArtwork, forKey: Keys.lockScreenImmersiveArtwork)
+            NowPlayingManager.shared.applyImmersiveSettingNow()
+        }
+    }
+
+    /// 对应网易云 / QQ 音乐里的「自动播放动态图片」：关闭后仍提供高清静态封面，
+    /// 但不生成也不交给系统循环视频，省电且完全不耗 GPU。
+    @Published var lockScreenAnimatedArtworkAutoPlay: Bool {
+        didSet {
+            UserDefaults.standard.set(lockScreenAnimatedArtworkAutoPlay,
+                                      forKey: Keys.lockScreenAnimatedAutoPlay)
+            NowPlayingManager.shared.applyImmersiveSettingNow()
+        }
+    }
+
+    /// 低分辨率：动态封面按 480×640 / 720×720 生成，生成更快、缓存更小。
+    @Published var lockScreenAnimatedArtworkLowResolution: Bool {
+        didSet {
+            UserDefaults.standard.set(lockScreenAnimatedArtworkLowResolution,
+                                      forKey: Keys.lockScreenAnimatedLowResolution)
             NowPlayingManager.shared.applyImmersiveSettingNow()
         }
     }
@@ -619,6 +640,8 @@ final class SettingsManager: ObservableObject {
             defaults.set(NowPlayingMode.amll.rawValue, forKey: Keys.nowPlayingMode)
         }
         lockScreenImmersiveArtwork = defaults.object(forKey: Keys.lockScreenImmersiveArtwork) as? Bool ?? true
+        lockScreenAnimatedArtworkAutoPlay = defaults.object(forKey: Keys.lockScreenAnimatedAutoPlay) as? Bool ?? true
+        lockScreenAnimatedArtworkLowResolution = defaults.object(forKey: Keys.lockScreenAnimatedLowResolution) as? Bool ?? false
         #endif
         showLyricsTranslation = defaults.object(forKey: Keys.showTranslation) as? Bool ?? true
         showLyricsRomaji = defaults.object(forKey: Keys.showRomaji) as? Bool ?? false
@@ -669,6 +692,8 @@ final class SettingsManager: ObservableObject {
         nowPlayingMode = defaults.string(forKey: Keys.nowPlayingMode)
             .flatMap(NowPlayingMode.init) ?? .immersive
         lockScreenImmersiveArtwork = defaults.object(forKey: Keys.lockScreenImmersiveArtwork) as? Bool ?? true
+        lockScreenAnimatedArtworkAutoPlay = defaults.object(forKey: Keys.lockScreenAnimatedAutoPlay) as? Bool ?? true
+        lockScreenAnimatedArtworkLowResolution = defaults.object(forKey: Keys.lockScreenAnimatedLowResolution) as? Bool ?? false
 #endif
         showLyricsTranslation = defaults.object(forKey: Keys.showTranslation) as? Bool ?? true
         showLyricsRomaji = defaults.object(forKey: Keys.showRomaji) as? Bool ?? false

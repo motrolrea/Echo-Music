@@ -157,15 +157,25 @@ struct PlayCountBadge: View {
 }
 
 struct VIPBadge: View {
+    /// 1 = 普通 VIP，2 = SVIP（汽水这类「必须会员才能听」的版权歌）。
+    var level: Int = 1
+
+    private var isSVIP: Bool { level >= 2 }
+    private var tint: Color {
+        isSVIP
+            ? Color(red: 0.83, green: 0.62, blue: 0.20)
+            : Theme.accent
+    }
+
     var body: some View {
-        Text("VIP")
+        Text(isSVIP ? "SVIP" : "VIP")
             .font(.system(size: 8.5, weight: .bold))
-            .foregroundStyle(Theme.accent)
+            .foregroundStyle(tint)
             .padding(.horizontal, 4)
             .padding(.vertical, 1)
             .overlay(
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .stroke(Theme.accent.opacity(0.8), lineWidth: 1)
+                    .stroke(tint.opacity(isSVIP ? 1 : 0.8), lineWidth: 1)
             )
             .fixedSize()
     }

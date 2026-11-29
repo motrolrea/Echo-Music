@@ -37,7 +37,7 @@ struct PlayerBar: View {
                     MarqueeText(text: player.currentTrack?.name ?? String(localized: "未在播放"))
                         .frame(height: 17)
                     if player.currentTrack?.isVIP == true {
-                        VIPBadge()
+                        VIPBadge(level: player.currentTrack?.vipLevel ?? 1)
                     }
                 }
                 Text(player.currentTrack?.artistNames ?? "Kumone")

@@ -86,7 +86,7 @@ struct TrackRow: View {
                             .lineLimit(1)
                     }
                     if showsVIPBadge {
-                        VIPBadge()
+                        VIPBadge(level: track.vipLevel)
                     }
                 }
                 Text(track.artistNames)

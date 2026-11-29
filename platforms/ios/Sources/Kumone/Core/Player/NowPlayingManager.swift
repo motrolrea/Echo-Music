@@ -285,13 +285,19 @@ final class NowPlayingManager {
         guard #available(iOS 26.0, *) else { return }
         let keys = MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
         for key in keys { info[key] = nil }
-        guard SettingsManager.shared.lockScreenImmersiveArtwork else {
+        let settings = SettingsManager.shared
+        guard settings.lockScreenImmersiveArtwork, settings.lockScreenAnimatedArtworkAutoPlay else {
             if external == nil { MPNowPlayingInfoCenter.default().nowPlayingInfo = info }
             return
         }
-        let artworks = await LockScreenAnimatedArtwork.artworks(for: image, key: track.playbackKey)
+        let artworks = await LockScreenAnimatedArtwork.artworks(
+            for: image,
+            key: track.playbackKey,
+            lowResolution: settings.lockScreenAnimatedArtworkLowResolution
+        )
         guard !Task.isCancelled, currentTrack?.playbackKey == track.playbackKey,
-              SettingsManager.shared.lockScreenImmersiveArtwork else { return }
+              settings.lockScreenImmersiveArtwork,
+              settings.lockScreenAnimatedArtworkAutoPlay else { return }
         for (name, artwork) in artworks {
             if let key = keys.first(where: { $0.lowercased().contains(name) }) { info[key] = artwork }
         }

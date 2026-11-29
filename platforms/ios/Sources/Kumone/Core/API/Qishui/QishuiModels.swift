@@ -237,7 +237,8 @@ enum QishuiMapping {
         let vipOnly = QishuiFields.bool(labelInfo?["only_vip_playable"])
             || QishuiFields.bool(labelInfo?["only_vip_play"])
         var metadata: [String: String] = ["songmid": rawID]
-        if vipOnly { metadata["vip"] = "1" }
+        // 汽水只有「会员才能听」这一层标记；这类版权歌在客户端显示金色 SVIP。
+        if vipOnly { metadata["vip"] = "2" }
         return Track(id: id, name: name, artists: artists, album: album,
                      durationMS: max(0, duration), source: "sd",
                      sourceMetadata: metadata)

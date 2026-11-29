@@ -669,6 +669,9 @@ final class PlayerService: ObservableObject {
         let url: URL
         let quality: String
         let sourceLabel: String
+        /// 官方接口只给试听片段（汽水会员歌）。这类结果可以临时兜底播放，
+        /// 但不应挡住随后用第三方音源取完整版。
+        var isPreview = false
     }
 #endif
     private var runtimeStarted = false
@@ -1689,20 +1692,33 @@ final class PlayerService: ObservableObject {
                let official = await resolveOfficialAudio(
                 for: track, quality: requestedQuality
                ) {
-                resolvedURL = official.url
-                servedByLXQuality = official.quality
-                servedBySourceLabel = official.sourceLabel
-                if playbackMode == .automatic, hasLXSource,
-                   let servedRank = Self.qualityRank(official.quality),
-                   let wantedRank = Self.qualityRank(requestedQuality.lxType), servedRank > wantedRank {
+                if official.isPreview, hasLXSource {
+                    // 汽水会员歌官方只给 60 秒试听：先留着兜底，优先向第三方要完整版。
                     officialFallback = official
-                    resolvedURL = nil
+                    servedByLXQuality = official.quality
+                    servedBySourceLabel = official.sourceLabel
+                    DiagnosticLogStore.shared.append(
+                        level: .warning, category: "汽水音源",
+                        message: "官方只有试听，尝试第三方完整音源",
+                        detail: "《\(track.name)》\(track.artistNames) · 会员歌=\(track.isVIP)"
+                    )
+                } else {
+                    resolvedURL = official.url
+                    servedByLXQuality = official.quality
+                    servedBySourceLabel = official.sourceLabel
+                    if playbackMode == .automatic, hasLXSource,
+                       let servedRank = Self.qualityRank(official.quality),
+                       let wantedRank = Self.qualityRank(requestedQuality.lxType), servedRank > wantedRank {
+                        officialFallback = official
+                        resolvedURL = nil
+                    }
                 }
             }
 
+            let previewFallback = officialFallback?.isPreview == true
             // Account-only mode normally never leaves the account. A free account playing a
             // VIP song may opt in (Settings) to a third-party source, with a notice.
-            let isVIPSong = track.fee == 1 || track.fee == 4
+            let isVIPSong = track.isVIP || track.fee == 4
             let accountIsVIP = isNativeNetease ? AccountStore.shared.hasActiveVIP
                 : (isQQMusic ? (QQMusicSessionStore.shared.isVIP == true)
                    : (isKugou ? KugouSessionStore.shared.isVIP : false))
@@ -1711,11 +1727,11 @@ final class PlayerService: ObservableObject {
                 && UserDefaults.standard.bool(forKey: "moumusic.vipThirdPartyFallback")
             if vipFallbackAllowed {
                 ToastCenter.shared.show("当前账号不是会员，正在使用第三方音源播放会员歌曲")
-            } else if resolvedURL == nil, playbackMode == .official, isVIPSong, !accountIsVIP {
+            } else if resolvedURL == nil, playbackMode == .official, isVIPSong, !accountIsVIP, !previewFallback {
                 ToastCenter.shared.show("会员歌曲需要会员账号；可在设置里开启「账号模式下用第三方音源播放会员歌曲」")
             }
 
-            if resolvedURL == nil, playbackMode != .official || vipFallbackAllowed, hasLXSource {
+            if resolvedURL == nil, playbackMode != .official || vipFallbackAllowed || previewFallback, hasLXSource {
             do {
                 var resolved: LXUserAPIService.ResolvedURL?
                 var lastError: Error?
@@ -1736,7 +1752,7 @@ final class PlayerService: ObservableObject {
                             for: track,
                             quality: quality,
                             excludingURLs: rejectedPreviewURLs,
-                            forceThirdParty: vipFallbackAllowed
+                            forceThirdParty: vipFallbackAllowed || previewFallback
                         )
                         // Preview clips are caught after playback starts (see the duration check below), not by a
                         // network probe that used to delay every start by up to 4 s.
@@ -1756,7 +1772,7 @@ final class PlayerService: ObservableObject {
                 servedByLXQuality = resolved.quality
                 servedBySourceLabel = "LX 第三方音源"
                 servedByPlatform = resolved.platform
-                if let officialFallback,
+                if let officialFallback, !officialFallback.isPreview,
                    let officialRank = Self.qualityRank(officialFallback.quality),
                    let thirdRank = Self.qualityRank(resolved.quality), thirdRank >= officialRank {
                     // The third-party source did not beat the account's tier: keep the account stream.
@@ -1767,7 +1783,9 @@ final class PlayerService: ObservableObject {
                 }
                 // Only the account-mode fallback is worth a notice: with a third-party source chosen
                 // on purpose, "会员歌曲将通过第三方音源播放" is just noise.
-                if vipFallbackAllowed, (track.fee == 1 || track.fee == 4),
+                if previewFallback {
+                    ToastCenter.shared.show("汽水只提供试听，已用第三方音源播放完整版")
+                } else if vipFallbackAllowed, track.isVIP,
                    UserDefaults.standard.object(forKey: "moumusic.vipReminder") as? Bool ?? true {
                     ToastCenter.shared.show("会员歌曲，已通过第三方音源播放")
                 }
@@ -2167,7 +2185,8 @@ final class PlayerService: ObservableObject {
                 }
                 return OfficialAudio(url: playable,
                                      quality: audio.quality,
-                                     sourceLabel: audio.preview ? "汽水音乐（试听）" : "汽水音乐")
+                                     sourceLabel: audio.preview ? "汽水音乐（试听）" : "汽水音乐",
+                                     isPreview: audio.preview)
             } catch {
                 lastOfficialFailure = error.localizedDescription
                 DiagnosticLogStore.shared.append(

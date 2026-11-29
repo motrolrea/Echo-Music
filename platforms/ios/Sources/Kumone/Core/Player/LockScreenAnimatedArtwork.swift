@@ -9,21 +9,31 @@ import UIKit
 /// cover we render a short seamless loop (slow breathing zoom) in 3:4 and 1:1.
 @available(iOS 26.0, *)
 enum LockScreenAnimatedArtwork {
-    private static let variants: [(name: String, size: CGSize)] = [
-        ("3x4", CGSize(width: 720, height: 960)),
-        ("1x1", CGSize(width: 960, height: 960))
-    ]
+    private static func variants(lowResolution: Bool) -> [(name: String, size: CGSize)] {
+        lowResolution
+            ? [("3x4", CGSize(width: 480, height: 640)),
+               ("1x1", CGSize(width: 720, height: 720))]
+            : [("3x4", CGSize(width: 720, height: 960)),
+               ("1x1", CGSize(width: 960, height: 960))]
+    }
 
     /// Animated artwork keyed by variant name ("3x4", "1x1").
-    static func artworks(for image: UIImage, key: String) async -> [String: MPMediaItemAnimatedArtwork] {
+    static func artworks(for image: UIImage, key: String,
+                         lowResolution: Bool) async -> [String: MPMediaItemAnimatedArtwork] {
         var result: [String: MPMediaItemAnimatedArtwork] = [:]
+        let variants = self.variants(lowResolution: lowResolution)
+        let qualityTag = lowResolution ? "lo" : "hi"
         // Both loops are rendered at the same time (they used to be rendered one after the other).
         let first = variants[0], second = variants[1]
-        async let firstURL = renderVideo(image: image, size: first.size, identifier: "\(stableHash(key))-\(first.name)")
-        async let secondURL = renderVideo(image: image, size: second.size, identifier: "\(stableHash(key))-\(second.name)")
+        async let firstURL = renderVideo(image: image, size: first.size,
+                                         identifier: "\(stableHash(key))-\(qualityTag)-\(first.name)",
+                                         lowResolution: lowResolution)
+        async let secondURL = renderVideo(image: image, size: second.size,
+                                          identifier: "\(stableHash(key))-\(qualityTag)-\(second.name)",
+                                          lowResolution: lowResolution)
         let rendered = await [firstURL, secondURL]
         for (variant, rendered) in zip(variants, rendered) {
-            let identifier = "\(stableHash(key))-\(variant.name)"
+            let identifier = "\(stableHash(key))-\(qualityTag)-\(variant.name)"
             guard let url = rendered else { continue }
             let preview = aspectFill(image, size: variant.size, scale: 1)
             let artwork = MPMediaItemAnimatedArtwork(
@@ -34,6 +44,11 @@ enum LockScreenAnimatedArtwork {
             result[variant.name] = artwork
         }
         return result
+    }
+
+    /// 切换清晰度或想强制重新生成时，清掉已渲染的视频。
+    static func clearCache() {
+        try? FileManager.default.removeItem(at: directory)
     }
 
     private static func stableHash(_ text: String) -> String {
@@ -73,7 +88,8 @@ enum LockScreenAnimatedArtwork {
         }
     }
 
-    private static func renderVideo(image: UIImage, size: CGSize, identifier: String) async -> URL? {
+    private static func renderVideo(image: UIImage, size: CGSize, identifier: String,
+                                    lowResolution: Bool) async -> URL? {
         let url = directory.appendingPathComponent("\(identifier).mp4")
         if FileManager.default.fileExists(atPath: url.path) { return url }
         return await Task.detached(priority: .utility) { () -> URL? in
@@ -86,7 +102,9 @@ enum LockScreenAnimatedArtwork {
                 AVVideoCodecKey: AVVideoCodecType.h264,
                 AVVideoWidthKey: width,
                 AVVideoHeightKey: height,
-                AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 3_000_000]
+                AVVideoCompressionPropertiesKey: [
+                    AVVideoAverageBitRateKey: lowResolution ? 1_200_000 : 3_000_000
+                ]
             ])
             let adaptor = AVAssetWriterInputPixelBufferAdaptor(
                 assetWriterInput: input,
@@ -124,6 +142,9 @@ enum LockScreenAnimatedArtwork {
                     let drawWidth = imageWidth * zoom
                     let drawHeight = imageHeight * zoom
                     context.interpolationQuality = .high
+                    // CGContext 的原点在左下，直接画进像素缓冲会上下颠倒。
+                    context.translateBy(x: 0, y: CGFloat(height))
+                    context.scaleBy(x: 1, y: -1)
                     context.draw(cgImage, in: CGRect(x: (CGFloat(width) - drawWidth) / 2,
                                                      y: (CGFloat(height) - drawHeight) / 2,
                                                      width: drawWidth, height: drawHeight))

@@ -79,9 +79,19 @@ struct Track: Codable, Hashable, Identifiable {
 
     var artistNames: String { artists.map(\.name).joined(separator: " / ") }
     var duration: TimeInterval { TimeInterval(durationMS) / 1000 }
+    /// 0 = 普通歌曲，1 = VIP，2 = SVIP。汽水把「必须会员才能听」的版权歌
+    /// 标成 `only_vip_playable`，这类歌在汽水客户端显示的是金色 SVIP 标识。
+    var vipLevel: Int {
+        if let raw = sourceMetadata["vip_level"], let value = Int(raw), value > 0 {
+            return value
+        }
+        if sourceMetadata["vip"] == "2" { return 2 }
+        if fee == 1 || sourceMetadata["vip"] == "1" { return 1 }
+        return 0
+    }
     /// NetEase flags VIP songs with `fee == 1`; other catalogues carry the provider's own flag in
     /// `sourceMetadata["vip"]` (set where the provider exposes one).
-    var isVIP: Bool { fee == 1 || sourceMetadata["vip"] == "1" }
+    var isVIP: Bool { vipLevel > 0 }
     var subtitle: String? { transNames.first ?? alias.first }
 
     /// Queue identity must include the catalogue platform. NetEase, QQ and

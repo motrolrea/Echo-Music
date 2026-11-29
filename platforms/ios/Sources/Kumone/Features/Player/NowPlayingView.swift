@@ -757,7 +757,7 @@ struct NowPlayingView: View {
         VStack(spacing: 3) {
             PlayerTitleRow(
                 name: player.currentTrack?.name ?? "",
-                isVIP: player.currentTrack?.isVIP == true,
+                vipLevel: player.currentTrack?.vipLevel ?? 0,
                 titleSize: 20,
                 centered: true
             )
@@ -1266,7 +1266,7 @@ struct NowPlayingView: View {
         VStack(alignment: .leading, spacing: 5) {
             PlayerTitleRow(
                 name: player.currentTrack?.name ?? "",
-                isVIP: player.currentTrack?.isVIP == true,
+                vipLevel: player.currentTrack?.vipLevel ?? 0,
                 titleSize: 21,
                 centered: false
             )
@@ -1286,7 +1286,7 @@ struct NowPlayingView: View {
         return VStack(alignment: classic ? .center : .leading, spacing: 3) {
             PlayerTitleRow(
                 name: player.currentTrack?.name ?? "",
-                isVIP: player.currentTrack?.isVIP == true,
+                vipLevel: player.currentTrack?.vipLevel ?? 0,
                 titleSize: 21,
                 centered: classic
             )
@@ -1305,7 +1305,7 @@ struct NowPlayingView: View {
         VStack(alignment: .leading, spacing: 3) {
             PlayerTitleRow(
                 name: player.currentTrack?.name ?? "",
-                isVIP: player.currentTrack?.isVIP == true,
+                vipLevel: player.currentTrack?.vipLevel ?? 0,
                 titleSize: 20,
                 centered: false
             )
@@ -2383,7 +2383,7 @@ private struct CompactTrackHeader: View {
             VStack(alignment: .leading, spacing: 4) {
                 PlayerTitleRow(
                     name: player.currentTrack?.name ?? "",
-                    isVIP: player.currentTrack?.isVIP == true,
+                    vipLevel: player.currentTrack?.vipLevel ?? 0,
                     titleSize: 17,
                     centered: false
                 )
@@ -2885,7 +2885,7 @@ private struct CompactQueueRow: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white.opacity(0.9))
                             .lineLimit(1)
-                        if track.isVIP { VIPBadge() }
+                        if track.isVIP { VIPBadge(level: track.vipLevel) }
                     }
                     Text(track.artistNames)
                         .font(.caption)
@@ -3308,7 +3308,7 @@ private struct MinimalTrackInfoRow: View {
         VStack(alignment: alignment, spacing: 4) {
             PlayerTitleRow(
                 name: player.currentTrack?.name ?? "",
-                isVIP: player.currentTrack?.isVIP == true,
+                vipLevel: player.currentTrack?.vipLevel ?? 0,
                 titleSize: 17,
                 centered: textAlignment == .center
             )
@@ -3598,7 +3598,7 @@ private struct MinimalQueueRow: View {
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(isCurrent ? Theme.accent : .primary)
                             .lineLimit(1)
-                        if track.isVIP { VIPBadge() }
+                        if track.isVIP { VIPBadge(level: track.vipLevel) }
                     }
                     Text(track.artistNames)
                         .font(.system(size: 11))
@@ -4065,9 +4065,11 @@ struct MiniLyricsView: View {
 /// A VIP song gives the marquee a narrower lane so the badge stays visible.
 private struct PlayerTitleRow: View {
     let name: String
-    let isVIP: Bool
+    let vipLevel: Int
     let titleSize: CGFloat
     var centered = false
+
+    private var isVIP: Bool { vipLevel > 0 }
 
     var body: some View {
         // 短歌名只占文字宽度，VIP 跟在字后面。拉成整行会把徽章顶到右侧按钮旁。
@@ -4075,17 +4077,17 @@ private struct PlayerTitleRow: View {
         // 居中模式下左侧留一个等宽占位，让文字本身居中，VIP 只跟在文字后面，不参与居中。
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 6) {
-                if centered, isVIP { VIPBadge().hidden() }
+                if centered, isVIP { VIPBadge(level: vipLevel).hidden() }
                 Text(name)
                     .font(.system(size: titleSize, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
-                if isVIP { VIPBadge() }
+                if isVIP { VIPBadge(level: vipLevel) }
             }
             HStack(spacing: 6) {
                 if centered, isVIP {
-                    VIPBadge()
+                    VIPBadge(level: vipLevel)
                         .hidden()
                         .layoutPriority(1)
                 }
@@ -4099,7 +4101,7 @@ private struct PlayerTitleRow: View {
                 )
                 .layoutPriority(0)
                 if isVIP {
-                    VIPBadge()
+                    VIPBadge(level: vipLevel)
                         .layoutPriority(1)
                 }
             }
