@@ -433,19 +433,32 @@ final class WorkoutSessionStore: ObservableObject {
             if records.contains(where: {
                 $0.activity == activity.rawValue && abs($0.startedAt.timeIntervalSince(workout.startDate)) < 5
             }) { continue }
-            let distanceIdentifier: HKQuantityTypeIdentifier = workout.workoutActivityType == .cycling ? .distanceCycling : .distanceWalkingRunning
-            let distance = HKObjectType.quantityType(forIdentifier: distanceIdentifier)
-                .flatMap { workout.statistics(for: $0)?.sumQuantity()?.doubleValue(for: .meter()) }
-            let energy = HKObjectType.quantityType(forIdentifier: .activeEnergyBurned)
-                .flatMap { workout.statistics(for: $0)?.sumQuantity()?.doubleValue(for: .kilocalorie()) }
-            let heartType = HKObjectType.quantityType(forIdentifier: .heartRate)
-            let heartUnit = HKUnit.count().unitDivided(by: .minute())
-            let averageHeart = heartType
-                .flatMap { workout.statistics(for: $0)?.averageQuantity()?.doubleValue(for: heartUnit) }
-            let peakHeart = heartType
-                .flatMap { workout.statistics(for: $0)?.maximumQuantity()?.doubleValue(for: heartUnit) }
-            let floors = HKObjectType.quantityType(forIdentifier: .flightsClimbed)
-                .flatMap { workout.statistics(for: $0)?.sumQuantity()?.doubleValue(for: .count()) }
+            let distance: Double?
+            let energy: Double?
+            let averageHeart: Double?
+            let peakHeart: Double?
+            let floors: Double?
+            if #available(iOS 16.0, *) {
+                let distanceIdentifier: HKQuantityTypeIdentifier = workout.workoutActivityType == .cycling ? .distanceCycling : .distanceWalkingRunning
+                distance = HKObjectType.quantityType(forIdentifier: distanceIdentifier)
+                    .flatMap { workout.statistics(for: $0)?.sumQuantity()?.doubleValue(for: .meter()) }
+                energy = HKObjectType.quantityType(forIdentifier: .activeEnergyBurned)
+                    .flatMap { workout.statistics(for: $0)?.sumQuantity()?.doubleValue(for: .kilocalorie()) }
+                let heartType = HKObjectType.quantityType(forIdentifier: .heartRate)
+                let heartUnit = HKUnit.count().unitDivided(by: .minute())
+                averageHeart = heartType
+                    .flatMap { workout.statistics(for: $0)?.averageQuantity()?.doubleValue(for: heartUnit) }
+                peakHeart = heartType
+                    .flatMap { workout.statistics(for: $0)?.maximumQuantity()?.doubleValue(for: heartUnit) }
+                floors = HKObjectType.quantityType(forIdentifier: .flightsClimbed)
+                    .flatMap { workout.statistics(for: $0)?.sumQuantity()?.doubleValue(for: .count()) }
+            } else {
+                distance = nil
+                energy = nil
+                averageHeart = nil
+                peakHeart = nil
+                floors = nil
+            }
             let length = workout.endDate.timeIntervalSince(workout.startDate)
             let pace = (distance ?? 0) > 0 ? length / distance! : nil
             records.append(WorkoutRecord(id: UUID(),

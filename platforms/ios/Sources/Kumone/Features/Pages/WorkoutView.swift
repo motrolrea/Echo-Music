@@ -41,7 +41,7 @@ struct WorkoutView: View {
         }
         .navigationTitle(focus.title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hideTabBarCompat()
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 spinningDisc
@@ -442,7 +442,6 @@ private struct WorkoutPatternCard<Header: View>: View {
 private struct WorkoutMapCard: View {
     @ObservedObject var location: WorkoutLocationTracker
     let isRunning: Bool
-    @State private var camera: MapCameraPosition = .automatic
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -477,35 +476,14 @@ private struct WorkoutMapCard: View {
                         title: isRunning ? "正在等待定位" : "起点会在开始后记录",
                         subtitle: isRunning ? "走到室外或稍等几秒，路线会自动出现。" : "开始锻炼后，这里会跟着你走。",
                         showSettings: false)
+        } else if #available(iOS 17.0, *) {
+            WorkoutLiveMap(route: location.route)
+                .frame(height: 190)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         } else {
-            Map(position: $camera) {
-                if let start = location.route.first {
-                    Annotation("起点", coordinate: start) {
-                        mapDot(color: .green)
-                    }
-                }
-                if location.route.count > 1 {
-                    MapPolyline(coordinates: location.route)
-                        .stroke(Theme.accent, lineWidth: 4)
-                }
-                if let current = location.route.last {
-                    Annotation("当前位置", coordinate: current) {
-                        mapDot(color: Theme.accent)
-                    }
-                }
-            }
-            .mapStyle(.standard(elevation: .flat))
-            .frame(height: 190)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .onAppear { followLatest() }
-            .onChange(of: location.route.count) { _, _ in followLatest() }
-        }
-    }
-
-    private func followLatest() {
-        guard let current = location.route.last else { return }
-        withAnimation(.easeInOut(duration: 0.6)) {
-            camera = .camera(MapCamera(centerCoordinate: current, distance: 900))
+            WorkoutLiveMapLegacy(route: location.route)
+                .frame(height: 190)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 
@@ -535,12 +513,72 @@ private struct WorkoutMapCard: View {
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
+}
+
+/// iOS 17 的 SwiftUI Map：起点、当前点和走过的路线，镜头跟着最新定位。
+@available(iOS 17.0, *)
+private struct WorkoutLiveMap: View {
+    let route: [CLLocationCoordinate2D]
+    @State private var camera: MapCameraPosition = .automatic
+
+    var body: some View {
+        Map(position: $camera) {
+            if let start = route.first {
+                Annotation("起点", coordinate: start) {
+                    mapDot(color: .green)
+                }
+            }
+            if route.count > 1 {
+                MapPolyline(coordinates: route)
+                    .stroke(Theme.accent, lineWidth: 4)
+            }
+            if let current = route.last {
+                Annotation("当前位置", coordinate: current) {
+                    mapDot(color: Theme.accent)
+                }
+            }
+        }
+        .mapStyle(.standard(elevation: .flat))
+        .onAppear { followLatest() }
+        .onChange(of: route.count) { _, _ in followLatest() }
+    }
+
+    private func followLatest() {
+        guard let current = route.last else { return }
+        withAnimation(.easeInOut(duration: 0.6)) {
+            camera = .camera(MapCamera(centerCoordinate: current, distance: 900))
+        }
+    }
+
     private func mapDot(color: Color) -> some View {
         Circle()
             .fill(color)
             .frame(width: 14, height: 14)
             .overlay { Circle().stroke(.white, lineWidth: 2) }
             .shadow(color: .black.opacity(0.2), radius: 3)
+    }
+}
+
+/// iOS 15/16 的降级地图：只跟随当前位置，不画路线。
+private struct WorkoutLiveMapLegacy: View {
+    let route: [CLLocationCoordinate2D]
+    @State private var region = MKCoordinateRegion(
+        center: CLLocationCoordinate2D(latitude: 39.9087, longitude: 116.3975),
+        latitudinalMeters: 900,
+        longitudinalMeters: 900
+    )
+
+    var body: some View {
+        Map(coordinateRegion: $region, interactionModes: [])
+            .onAppear { followLatest() }
+            .onChange(of: route.count) { _ in followLatest() }
+    }
+
+    private func followLatest() {
+        guard let current = route.last else { return }
+        withAnimation(.easeInOut(duration: 0.6)) {
+            region = MKCoordinateRegion(center: current, latitudinalMeters: 900, longitudinalMeters: 900)
+        }
     }
 }
 
@@ -855,43 +893,21 @@ private struct WorkoutRecordDetail: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("路线")
                     .font(.title3.weight(.semibold))
-                Map(initialPosition: routePosition) {
-                    MapPolyline(coordinates: record.coordinates)
-                        .stroke(Theme.accent, lineWidth: 4)
-                    if let start = record.coordinates.first {
-                        Annotation("起点", coordinate: start) { mapPin(.green) }
-                    }
-                    if let end = record.coordinates.last {
-                        Annotation("终点", coordinate: end) { mapPin(Theme.accent) }
-                    }
-                }
-                .mapStyle(.standard(elevation: .flat))
-                .frame(height: 220)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .allowsHitTesting(false)
+                routeMap
+                    .frame(height: 220)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .allowsHitTesting(false)
             }
         }
     }
 
-    private var routePosition: MapCameraPosition {
-        let points = record.coordinates
-        guard let first = points.first else { return .automatic }
-        var region = MKCoordinateRegion(center: first, latitudinalMeters: 400, longitudinalMeters: 400)
-        let lats = points.map(\.latitude)
-        let lons = points.map(\.longitude)
-        if let minLat = lats.min(), let maxLat = lats.max(), let minLon = lons.min(), let maxLon = lons.max() {
-            region = MKCoordinateRegion(
-                center: CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLon + maxLon) / 2),
-                span: MKCoordinateSpan(latitudeDelta: max((maxLat - minLat) * 1.45, 0.004),
-                                       longitudeDelta: max((maxLon - minLon) * 1.45, 0.004))
-            )
+    @ViewBuilder
+    private var routeMap: some View {
+        if #available(iOS 17.0, *) {
+            WorkoutRouteMap(coordinates: record.coordinates)
+        } else {
+            WorkoutRouteMapLegacy(coordinates: record.coordinates)
         }
-        return .region(region)
-    }
-
-    private func mapPin(_ color: Color) -> some View {
-        Circle().fill(color).frame(width: 10, height: 10)
-            .overlay { Circle().stroke(.white, lineWidth: 2) }
     }
 
     private var peakSection: some View {
@@ -1072,6 +1088,59 @@ private struct WorkoutRecordDetail: View {
         add("上楼", record.floors.map(String.init))
         add("下楼", record.floorsDescended.map(String.init))
         return rows
+    }
+}
+
+/// 根据路线点算出合适的地图区域。
+private func workoutRouteRegion(_ points: [CLLocationCoordinate2D]) -> MKCoordinateRegion {
+    guard let first = points.first else {
+        return MKCoordinateRegion(center: CLLocationCoordinate2D(latitude: 39.9087, longitude: 116.3975),
+                                  latitudinalMeters: 400, longitudinalMeters: 400)
+    }
+    var region = MKCoordinateRegion(center: first, latitudinalMeters: 400, longitudinalMeters: 400)
+    let lats = points.map(\.latitude)
+    let lons = points.map(\.longitude)
+    if let minLat = lats.min(), let maxLat = lats.max(), let minLon = lons.min(), let maxLon = lons.max() {
+        region = MKCoordinateRegion(
+            center: CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLon + maxLon) / 2),
+            span: MKCoordinateSpan(latitudeDelta: max((maxLat - minLat) * 1.45, 0.004),
+                                   longitudeDelta: max((maxLon - minLon) * 1.45, 0.004))
+        )
+    }
+    return region
+}
+
+/// iOS 17 的 SwiftUI Map：只读展示一次锻炼的完整路线。
+@available(iOS 17.0, *)
+private struct WorkoutRouteMap: View {
+    let coordinates: [CLLocationCoordinate2D]
+
+    var body: some View {
+        Map(initialPosition: coordinates.isEmpty ? .automatic : .region(workoutRouteRegion(coordinates))) {
+            MapPolyline(coordinates: coordinates)
+                .stroke(Theme.accent, lineWidth: 4)
+            if let start = coordinates.first {
+                Annotation("起点", coordinate: start) { pin(.green) }
+            }
+            if let end = coordinates.last {
+                Annotation("终点", coordinate: end) { pin(Theme.accent) }
+            }
+        }
+        .mapStyle(.standard(elevation: .flat))
+    }
+
+    private func pin(_ color: Color) -> some View {
+        Circle().fill(color).frame(width: 10, height: 10)
+            .overlay { Circle().stroke(.white, lineWidth: 2) }
+    }
+}
+
+/// iOS 15/16 的降级地图：只显示路线所在区域，不画折线。
+private struct WorkoutRouteMapLegacy: View {
+    let coordinates: [CLLocationCoordinate2D]
+
+    var body: some View {
+        Map(coordinateRegion: .constant(workoutRouteRegion(coordinates)))
     }
 }
 

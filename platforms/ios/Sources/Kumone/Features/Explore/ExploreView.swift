@@ -494,7 +494,7 @@ struct ExploreView: View {
             }
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .navigationBar)
+            .hideNavigationBarCompat()
         }
         .presentationDetents([.fraction(0.9)])
         .presentationDragIndicator(.hidden)

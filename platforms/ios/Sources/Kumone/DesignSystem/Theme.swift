@@ -191,3 +191,25 @@ extension View {
         modifier(MouMaterialBackground(material: material, shape: shape))
     }
 }
+
+extension View {
+    /// `toolbar(_:for:)` 从 iOS 16 才有；更早的系统在 push 时本来就会隐藏标签栏。
+    @ViewBuilder
+    func hideTabBarCompat() -> some View {
+        if #available(iOS 16.0, *) {
+            toolbar(.hidden, for: .tabBar)
+        } else {
+            self
+        }
+    }
+
+    /// 同上，用于隐藏导航栏。
+    @ViewBuilder
+    func hideNavigationBarCompat() -> some View {
+        if #available(iOS 16.0, *) {
+            toolbar(.hidden, for: .navigationBar)
+        } else {
+            self
+        }
+    }
+}
