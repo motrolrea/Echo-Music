@@ -70,48 +70,133 @@ enum QishuiPlayback {
         "douyin.com", "qishui.com", "zijieapi.com", "zjcdn.com",
     ]
 
-    static func resolve(trackID: String, lxQuality: String) async throws -> AudioSource {
+    /// 一条音源路线的解析结果：`source` 为空表示这条路没有可用音源。
+    private struct RouteResult {
+        let source: AudioSource?
+        let notes: [String]
+    }
+
+    /// 解析整曲音源。`expectedDuration` 是曲库里的歌曲长度：
+    /// 汽水对非会员会把 30 秒试听片段塞进 `full` 字段，只看字段名会把试听
+    /// 当整曲；用文件体积 ÷ 码率估算真实时长就能识破。
+    static func resolve(trackID: String, lxQuality: String,
+                        expectedDuration: TimeInterval = 0) async throws -> AudioSource {
         let requested = requestedTier(lxQuality)
         let credential = await MainActor.run { QishuiSessionStore.shared.credential }
+        let isVIP = await MainActor.run { QishuiSessionStore.shared.isVIP }
         var candidates: [AudioSource] = []
+        var trace: [String] = []
 
-        // 登录态优先：签名后的 PC track_v2 才能拿到整曲。
-        if let credential,
-           let entity = try? await QishuiCatalogService.trackEntity(id: trackID, credential: credential),
-           let player = entity["player_info"] as? [String: Any],
-           let source = try? await resolve(player: player, requested: requested) {
-            if !source.preview { return source }
-            candidates.append(source)
-        }
+        // 会员的 PC 接口才是最优音质；非会员先走车机，避免把 30 秒试听
+        // 当成整曲返回后反复换源。
+        enum Route { case pc, car, web, anonymous }
+        var routes: [Route] = []
+        if credential != nil, isVIP { routes.append(.pc) }
+        routes.append(.car)
+        if credential != nil, !isVIP { routes.append(.pc) }
+        routes.append(.web)
+        routes.append(.anonymous)
 
-        // 车机 SDK 的整曲媒体：非会员也能拿到完整的 CENC 加密音源，
-        // 下载后本地解密即可整首播放（PC track_v2 对非会员只给 30 秒）。
-        if let carEntity = try? await QishuiClient.shared.carMediaEntity(trackID: trackID),
-           let player = carEntity["player_info"] as? [String: Any],
-           let source = try? await resolve(player: player, requested: requested) {
-            if !source.preview { return source }
-            candidates.append(source)
-        }
-
-        // 匿名 Web 的 track_v2（与 Coda 相同的来源，不涉及任何第三方签名）：
-        // 未登录时通常只给试听，但它偶尔能拿到完整的明文流，作为优先候补。
-        if let webPlayer = await webPlayerInfo(trackID: trackID),
-           let source = try? await resolve(player: webPlayer, requested: requested) {
-            if !source.preview, credential == nil { return source }
-            candidates.append(source)
-        }
-
-        if let entity = try? await QishuiCatalogService.trackEntity(id: trackID),
-           let player = entity["player_info"] as? [String: Any],
-           let source = try? await resolve(player: player, requested: requested) {
-            if !source.preview { return source }
+        for route in routes {
+            let result: RouteResult?
+            switch route {
+            case .pc:
+                result = await pcResult(trackID: trackID, credential: credential,
+                                        requested: requested, expectedDuration: expectedDuration)
+            case .car:
+                result = await carResult(trackID: trackID, requested: requested,
+                                         expectedDuration: expectedDuration)
+            case .web:
+                result = await webResult(trackID: trackID, requested: requested,
+                                         expectedDuration: expectedDuration)
+            case .anonymous:
+                result = await anonymousResult(trackID: trackID, requested: requested,
+                                               expectedDuration: expectedDuration)
+            }
+            guard let result else { continue }
+            trace.append(contentsOf: result.notes)
+            guard let source = result.source else { continue }
+            if !source.preview {
+                trace.append("选用：\(source.quality)\(source.needsDecryption ? "（加密待解密）" : "（明文）")")
+                await recordTrace(trace, preview: false)
+                return source
+            }
             candidates.append(source)
         }
 
         if let best = candidates.first(where: { !$0.preview }) ?? candidates.first {
+            trace.append("回退到候选：\(best.quality) 试听=\(best.preview)")
+            await recordTrace(trace, preview: best.preview)
             return best
         }
+        trace.append("没有可用音源")
+        await recordTrace(trace, preview: true)
         throw QishuiError(.notPlayable, "汽水没有返回可播放的音源")
+    }
+
+    private static func pcResult(trackID: String, credential: QishuiCredential?,
+                                 requested: Tier, expectedDuration: TimeInterval) async -> RouteResult {
+        guard let credential else {
+            return RouteResult(source: nil, notes: ["登录 PC：未登录，跳过"])
+        }
+        guard let entity = try? await QishuiCatalogService.trackEntity(id: trackID, credential: credential) else {
+            return RouteResult(source: nil, notes: ["登录 PC：track_v2 请求失败"])
+        }
+        guard let player = entity["player_info"] as? [String: Any] else {
+            return RouteResult(source: nil, notes: ["登录 PC：没有 player_info（\(entity.keys.sorted().joined(separator: ","))）"])
+        }
+        return await resolve(player: player, requested: requested,
+                             expectedDuration: expectedDuration, label: "登录 PC")
+    }
+
+    private static func carResult(trackID: String, requested: Tier,
+                                  expectedDuration: TimeInterval) async -> RouteResult {
+        do {
+            let entity = try await QishuiClient.shared.carMediaEntity(trackID: trackID)
+            guard let player = entity["player_info"] as? [String: Any] else {
+                return RouteResult(source: nil, notes: ["车机：没有 player_info（\(entity.keys.sorted().joined(separator: ","))）"])
+            }
+            return await resolve(player: player, requested: requested,
+                                 expectedDuration: expectedDuration, label: "车机")
+        } catch {
+            return RouteResult(source: nil, notes: ["车机失败：\(error.localizedDescription)"])
+        }
+    }
+
+    /// 匿名 Web 的 track_v2（不涉及第三方签名）：未登录时通常只给试听，
+    /// 但它偶尔能拿到完整的明文流，作为候补。
+    private static func webResult(trackID: String, requested: Tier,
+                                  expectedDuration: TimeInterval) async -> RouteResult {
+        guard let player = await webPlayerInfo(trackID: trackID) else {
+            return RouteResult(source: nil, notes: ["匿名 Web：没有 track_player"])
+        }
+        return await resolve(player: player, requested: requested,
+                             expectedDuration: expectedDuration, label: "匿名 Web")
+    }
+
+    private static func anonymousResult(trackID: String, requested: Tier,
+                                        expectedDuration: TimeInterval) async -> RouteResult {
+        guard let entity = try? await QishuiCatalogService.trackEntity(id: trackID) else {
+            return RouteResult(source: nil, notes: ["匿名 PC：track_v2 请求失败"])
+        }
+        guard let player = entity["player_info"] as? [String: Any] else {
+            return RouteResult(source: nil, notes: ["匿名 PC：没有 player_info（\(entity.keys.sorted().joined(separator: ","))）"])
+        }
+        return await resolve(player: player, requested: requested,
+                             expectedDuration: expectedDuration, label: "匿名 PC")
+    }
+
+    /// 把这次解析走过的路线写进诊断日志，用户把日志发回来就能直接看到
+    /// 是哪条路线给了 30 秒试听、车机是否成功。
+    private static func recordTrace(_ lines: [String], preview: Bool) async {
+        await MainActor.run {
+            DiagnosticLogStore.shared.append(
+                level: preview ? .warning : .info,
+                category: "汽水音源",
+                message: preview ? "只拿到试听音源" : "整曲音源已解析",
+                detail: lines.joined(separator: "\n")
+            )
+        }
     }
 
     private static let webUserAgent =
@@ -236,14 +321,24 @@ enum QishuiPlayback {
         }
     }
 
-    private static func resolve(player: [String: Any], requested: Tier) async throws -> AudioSource {
+    private static func resolve(player: [String: Any], requested: Tier,
+                                expectedDuration: TimeInterval,
+                                label: String) async -> RouteResult {
+        var notes: [String] = []
+        notes.append("\(label)：player 字段 [\(player.keys.sorted().joined(separator: ","))]")
         // 先记住试听候选，最后没有整曲才回退到它。
         var previewFallback: AudioSource?
         for variant in ["full", "preview"] {
-            guard let info = (player[variant] as? [String: Any])?["video_model_info"] as? [String: Any] else {
+            guard let block = player[variant] as? [String: Any] else {
+                notes.append("\(label) \(variant)：没有这个字段")
                 continue
             }
-            var candidates: [(url: URL, tier: Tier, bitrate: Int, codec: String, encryption: EncryptedSource?)] = []
+            guard let info = block["video_model_info"] as? [String: Any] else {
+                notes.append("\(label) \(variant)：没有 video_model_info（\(block.keys.sorted().joined(separator: ","))）")
+                continue
+            }
+            var candidates: [(url: URL, tier: Tier, bitrate: Int, size: Int,
+                              codec: String, encryption: EncryptedSource?)] = []
             if let modelValue = info["video_model"] {
                 let model: [String: Any]?
                 if let text = modelValue as? String, let data = text.data(using: .utf8) {
@@ -259,12 +354,12 @@ enum QishuiPlayback {
                     let meta = item["video_meta"] as? [String: Any] ?? [:]
                     let tier = Tier(name: QishuiFields.text(meta["quality"])) ?? .standard
                     let codec = (QishuiFields.text(meta["codec_type"]) ?? "").lowercased()
-                    candidates.append((url, tier, QishuiFields.int(meta["bitrate"]) ?? 0, codec, encryption))
+                    candidates.append((url, tier, QishuiFields.int(meta["bitrate"]) ?? 0,
+                                       QishuiFields.int(meta["size"]) ?? 0, codec, encryption))
                 }
             }
             // `url_player_info` 是车机/旧版客户端的整曲播放清单：早期就是从这里
             // 拿到非会员也能听的整曲（只下载 + 本地解密，不做 30 秒裁切）。
-            // 以前只在 video_model 为空时才读它，会员歌就只能拿到试听片段。
             if let playInfoURL = info["url_player_info"] as? String,
                let url = trustedURL(playInfoURL) {
                 if let list = try? await fetchPlayInfoList(url) {
@@ -275,10 +370,14 @@ enum QishuiPlayback {
                         if encryption?.isSupported == false { continue }
                         let tier = Tier(name: QishuiFields.text(item["Quality"])) ?? .standard
                         let codec = (QishuiFields.text(item["CodecType"]) ?? "").lowercased()
-                        candidates.append((mediaURL, tier, QishuiFields.int(item["Bitrate"]) ?? 0, codec, encryption))
+                        let size = QishuiFields.int(item["FileSize"])
+                            ?? QishuiFields.int(item["DataSize"]) ?? QishuiFields.int(item["Size"]) ?? 0
+                        candidates.append((mediaURL, tier, QishuiFields.int(item["Bitrate"]) ?? 0,
+                                           size, codec, encryption))
                     }
                 }
             }
+            notes.append("\(label) \(variant)：\(candidates.count) 个地址")
             guard !candidates.isEmpty else { continue }
             let allowed = candidates.filter { $0.tier.rawValue <= requested.rawValue }
             let pool = allowed.isEmpty ? candidates : allowed
@@ -292,17 +391,25 @@ enum QishuiPlayback {
             })
             guard let best = ranked.first else { continue }
 
+            let estimated = durationEstimate(size: best.size, bitrate: best.bitrate)
             let isPreviewVariant = variant == "preview"
+            // `full` 字段也可能只是 30 秒试听：体积 ÷ 码率明显短于曲库时长时
+            // 同样按试听处理，否则就会「整首只响 30 秒」。
+            let shortClip = isShortClip(estimated, expected: expectedDuration)
             let previewInfo = player["preview"] as? [String: Any]
             let previewDuration = previewInfo?["duration"] as? [String: Any]
-            let clipStart = isPreviewVariant ? (QishuiFields.int(previewDuration?["start_ms"]) ?? 0) : 0
+            let clipStart = (isPreviewVariant || shortClip)
+                ? (QishuiFields.int(previewDuration?["start_ms"]) ?? 0) : 0
             let source = AudioSource(url: best.url, quality: best.tier.lxToken,
-                                     preview: isPreviewVariant, clipStartMS: clipStart,
+                                     preview: isPreviewVariant || shortClip,
+                                     clipStartMS: clipStart,
                                      encryption: best.encryption, codec: best.codec)
-            if !isPreviewVariant { return source }
+            let estimateText = estimated.map { String(format: "%.0f 秒", $0) } ?? "未知"
+            notes.append("\(label) \(variant)：\(best.tier.lxToken) \(best.codec) 估算\(estimateText) 加密=\(best.encryption != nil) 试听=\(source.preview)")
+            if !source.preview { return RouteResult(source: source, notes: notes) }
             previewFallback = previewFallback ?? source
         }
-        if let previewFallback { return previewFallback }
+        if let previewFallback { return RouteResult(source: previewFallback, notes: notes) }
 
         // 字段结构不标准时（PC Web 的 track_v2、旧版本返回），递归扫描
         // 任意层级的可播放地址，尽量把能播的音源捡回来。
@@ -310,15 +417,30 @@ enum QishuiPlayback {
         if let value = player["video_model"] { modelSource = value }
         else if let value = player["full"] { modelSource = value }
         else if let value = player["preview"] { modelSource = value }
-        let tolerant = tolerantCandidates(modelSource)
-            if let best = tolerant.max(by: {
-                ($0.preview ? 0 : 1, $0.tier.rawValue, $0.bitrate) < ($1.preview ? 0 : 1, $1.tier.rawValue, $1.bitrate)
-            }) {
-                return AudioSource(url: best.url, quality: best.tier.lxToken,
-                                   preview: best.preview, clipStartMS: 0,
-                                   encryption: best.encryption, codec: best.codec)
+        let tolerant = tolerantCandidates(modelSource, expectedDuration: expectedDuration)
+        if let best = tolerant.max(by: {
+            ($0.preview ? 0 : 1, $0.tier.rawValue, $0.bitrate) < ($1.preview ? 0 : 1, $1.tier.rawValue, $1.bitrate)
+        }) {
+            notes.append("\(label)：兜底扫描到 1 个地址，试听=\(best.preview)")
+            return RouteResult(source: AudioSource(url: best.url, quality: best.tier.lxToken,
+                                                   preview: best.preview, clipStartMS: 0,
+                                                   encryption: best.encryption, codec: best.codec),
+                               notes: notes)
         }
-        throw QishuiError(.notPlayable, "汽水没有返回可播放的音源")
+        notes.append("\(label)：没有可播放地址")
+        return RouteResult(source: nil, notes: notes)
+    }
+
+    /// 用文件体积与码率估算媒体时长；不足以判断时返回 nil。
+    private static func durationEstimate(size: Int, bitrate: Int) -> Double? {
+        guard size > 0, bitrate > 0 else { return nil }
+        return Double(size) * 8 / Double(bitrate)
+    }
+
+    /// 估算时长明显短于曲库长度时，基本可以确定是 30 秒试听片段。
+    private static func isShortClip(_ estimate: Double?, expected: TimeInterval) -> Bool {
+        guard expected >= 60, let estimate, estimate > 0 else { return false }
+        return estimate < expected * 0.6
     }
 
     private struct RawCandidate {
@@ -332,14 +454,19 @@ enum QishuiPlayback {
 
     private static func tolerantCandidates(_ node: Any,
                                            depth: Int = 0,
-                                           inheritedAuth: String = "") -> [RawCandidate] {
+                                           inheritedAuth: String = "",
+                                           expectedDuration: TimeInterval = 0) -> [RawCandidate] {
         guard depth < 12 else { return [] }
         if let text = node as? String, let data = text.data(using: .utf8),
            let parsed = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed) {
-            return tolerantCandidates(parsed, depth: depth + 1, inheritedAuth: inheritedAuth)
+            return tolerantCandidates(parsed, depth: depth + 1, inheritedAuth: inheritedAuth,
+                                      expectedDuration: expectedDuration)
         }
         if let list = node as? [Any] {
-            return list.flatMap { tolerantCandidates($0, depth: depth + 1, inheritedAuth: inheritedAuth) }
+            return list.flatMap {
+                tolerantCandidates($0, depth: depth + 1, inheritedAuth: inheritedAuth,
+                                   expectedDuration: expectedDuration)
+            }
         }
         guard let entry = node as? [String: Any] else { return [] }
 
@@ -364,6 +491,8 @@ enum QishuiPlayback {
             let codec = (QishuiFields.text(entry["codec_type"])
                 ?? QishuiFields.text(meta["codec_type"]) ?? "").lowercased()
             let bitrate = QishuiFields.int(entry["bitrate"]) ?? QishuiFields.int(meta["bitrate"]) ?? 0
+            let size = QishuiFields.int(entry["file_size"]) ?? QishuiFields.int(entry["FileSize"])
+                ?? QishuiFields.int(entry["size"]) ?? QishuiFields.int(meta["size"]) ?? 0
             // 条目自带时长且明显短于整曲（约 30 秒）时按试听处理。
             let rawDuration = QishuiFields.int(entry["video_duration"]
                 ?? entry["duration"] ?? entry["Duration"] ?? meta["duration"]) ?? 0
@@ -372,9 +501,11 @@ enum QishuiPlayback {
             let rangeStart = QishuiFields.int(range?["start"]) ?? 0
             let rangeDuration = QishuiFields.int(range?["duration"]) ?? 0
             let rangeMS = rangeDuration > 1000 ? rangeDuration : (rangeDuration > 0 ? rangeDuration * 1000 : 0)
+            let estimated = durationEstimate(size: size, bitrate: bitrate)
             let looksPreview = rangeStart != 0
                 || (rangeMS > 0 && rangeMS < 60_000)
                 || (durationMS > 0 && durationMS < 60_000)
+                || isShortClip(estimated, expected: expectedDuration)
             results.append(RawCandidate(url: url,
                                         tier: tier,
                                         bitrate: bitrate,
@@ -385,7 +516,8 @@ enum QishuiPlayback {
                                         preview: looksPreview))
         }
         for value in entry.values {
-            results += tolerantCandidates(value, depth: depth + 1, inheritedAuth: auth)
+            results += tolerantCandidates(value, depth: depth + 1, inheritedAuth: auth,
+                                          expectedDuration: expectedDuration)
         }
         return results
     }

@@ -57,11 +57,36 @@ final class DiagnosticLogStore: ObservableObject {
             entries.removeLast(entries.count - maxEntries)
         }
         save()
+        appendTextLog(entry)
     }
 
     func clear() {
         entries.removeAll(keepingCapacity: false)
         try? fileManager.removeItem(at: fileURL)
+        try? fileManager.removeItem(at: logsDirectory)
+    }
+
+    /// 落盘目录：App 的 Documents/EchoLogs。Info.plist 已开启
+    /// `UIFileSharingEnabled`，用户可以在 iPhone「文件」App →
+    /// 我的 iPhone → Echo Music → EchoLogs 里直接拿到日志文件转发。
+    var logsDirectory: URL {
+        let base = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let directory = base.appendingPathComponent("EchoLogs", isDirectory: true)
+        try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    /// 按天滚动的纯文本日志，分享时直接给这个文件。
+    var currentLogFileURL: URL {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyyMMdd"
+        let url = logsDirectory.appendingPathComponent("Echo-\(formatter.string(from: Date())).log")
+        if !fileManager.fileExists(atPath: url.path) {
+            try? Data().write(to: url, options: .atomic)
+        }
+        return url
     }
 
     func exportData() -> Data {
@@ -69,6 +94,50 @@ final class DiagnosticLogStore: ObservableObject {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         return (try? encoder.encode(entries)) ?? Data("[]".utf8)
+    }
+
+    /// 把一条记录追加到当天的文本日志；单文件超过 5MB 时换新文件，
+    /// 只保留最近 7 天，避免长期占用用户空间。
+    private func appendTextLog(_ entry: Entry) {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        var line = "[\(formatter.string(from: entry.date))] [\(entry.level.rawValue.uppercased())] [\(entry.category)] \(entry.message)\n"
+        if let detail = entry.detail {
+            for part in detail.split(separator: "\n") {
+                line += "    \(part)\n"
+            }
+        }
+        guard let data = line.data(using: .utf8) else { return }
+        let url = currentLogFileURL
+        if let attributes = try? fileManager.attributesOfItem(atPath: url.path),
+           let size = attributes[.size] as? Int, size > 5 * 1024 * 1024 {
+            try? fileManager.removeItem(at: url)
+        }
+        if fileManager.fileExists(atPath: url.path),
+           let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: url, options: .atomic)
+        }
+        trimTextLogs()
+    }
+
+    private func trimTextLogs() {
+        guard let files = try? fileManager.contentsOfDirectory(
+            at: logsDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) else { return }
+        let logs = files.filter { $0.pathExtension == "log" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        guard logs.count > 7 else { return }
+        for url in logs.prefix(logs.count - 7) {
+            try? fileManager.removeItem(at: url)
+        }
     }
 
     private var fileURL: URL {

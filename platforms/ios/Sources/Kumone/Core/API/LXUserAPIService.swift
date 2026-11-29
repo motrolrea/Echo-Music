@@ -425,7 +425,8 @@ final class LXUserAPIService: ObservableObject {
             let trackID = track.sourceMetadata["songmid"]
                 ?? track.sourceMetadata["songId"]
                 ?? String(track.id)
-            let audio = try await QishuiPlayback.resolve(trackID: trackID, lxQuality: quality)
+            let audio = try await QishuiPlayback.resolve(trackID: trackID, lxQuality: quality,
+                                                          expectedDuration: track.duration)
             return ResolvedURL(url: audio.url, quality: audio.quality)
         default:
             break

@@ -99,6 +99,24 @@ struct DiagnosticLogView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                // 纯文本日志同时写进 App 的 Documents/EchoLogs：用户可以直接
+                // 在「文件」App 里找到并转发，不必先打开这个页面导出。
+                HStack(spacing: 10) {
+                    Image(systemName: "folder.badge.document")
+                        .foregroundStyle(Theme.accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("日志文件")
+                            .font(.subheadline.weight(.semibold))
+                        Text("「文件」App → 我的 iPhone → Echo Music → EchoLogs")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    ShareLink(item: store.currentLogFileURL) {
+                        Label("转发", systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(.bordered)
+                }
                 HStack(spacing: 10) {
                     Picker("级别", selection: $selectedLevel) {
                         Text("全部").tag("all")

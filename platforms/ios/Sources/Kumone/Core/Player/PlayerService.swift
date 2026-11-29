@@ -2141,7 +2141,8 @@ final class PlayerService: ObservableObject {
                 ?? String(track.id)
             do {
                 let audio = try await QishuiPlayback.resolve(trackID: trackID,
-                                                             lxQuality: quality.lxType)
+                                                             lxQuality: quality.lxType,
+                                                             expectedDuration: track.duration)
                 // 汽水的每个档位都是 CENC 加密媒体，这里解密成本地文件再交给播放器。
                 let playable = try await QishuiPlayback.playableURL(for: audio, trackID: trackID)
                 if audio.needsDecryption {
@@ -2963,6 +2964,19 @@ final class PlayerService: ObservableObject {
             reported = played
         }
         guard reported > 0, reported < 3 * 3600 else { return }
+        // 把「曲库时长 / 实际音频时长 / 上报秒数」写进日志：用户反馈
+        // 「时长没加」时，可以直接看出是媒体只有 30 秒还是上报被拒。
+        DiagnosticLogStore.shared.append(
+            level: .info, category: "网易云时长",
+            message: "准备上报《\(track.name)》\(reported) 秒",
+            detail: [
+                "已播放：\(played) 秒",
+                "曲库时长：\(total) 秒",
+                String(format: "实际音频：%.1f 秒", mediaSeconds),
+                "是否播完：\(completed ? "是" : "否")",
+                "歌曲平台：\(track.source ?? "wy")",
+            ].joined(separator: "\n")
+        )
         scrobbled = true
         let sourceID = source.sourceID
 #if os(iOS)

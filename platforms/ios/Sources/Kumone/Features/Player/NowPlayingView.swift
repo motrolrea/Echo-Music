@@ -10,6 +10,8 @@ struct NowPlayingView: View {
     /// iPad 双栏布局把播放页嵌进右栏常驻显示：只铺底色和唱片架，
     /// 不再占满窗口、不再显示关闭按钮。
     var embedded = false
+    /// iPad 双栏里功能栏收起后，右侧播放页占满整窗：半屏与全屏各用一套版式。
+    var fillsWindow = false
 
     private enum ActiveSheet: String, Identifiable {
         case quality
@@ -85,6 +87,8 @@ struct NowPlayingView: View {
                     shelfLandscapeLayout(size: geo.size)
                 } else if phoneLandscape {
                     phoneLandscapeLayout(size: geo.size)
+                } else if embedded && !fillsWindow {
+                    padPaneLayout(size: geo.size)
                 } else if isCompact {
                     compactLayout(size: geo.size)
                 } else {
@@ -477,13 +481,13 @@ struct NowPlayingView: View {
         case .classic:
             regularLayout(size: size)
         case .immersive:
-            immersiveCompactLayout(size: size)
+            padSplitLayout(size: size, full: true, style: .immersive)
         case .minimal:
-            minimalCompactLayout(size: size)
+            padSplitLayout(size: size, full: true, style: .minimal)
         case .lyrics, .amll:
-            amllCompactLayout(size: size)
+            padSplitLayout(size: size, full: true, style: .amll)
         case .vinyl:
-            vinylCompactLayout(size: size)
+            padSplitLayout(size: size, full: true, style: .vinyl)
         case .shelf:
             shelfLandscapeLayout(size: size)
         }
@@ -491,6 +495,126 @@ struct NowPlayingView: View {
         regularLayout(size: size)
         #endif
     }
+
+    #if os(iOS)
+    /// iPad 双栏右半屏（功能栏还露着）的版式。宽度够就左右分栏，
+    /// 太窄才退回竖向排版；不再直接把手机竖屏版式套在 iPad 上。
+    @ViewBuilder
+    private func padPaneLayout(size: CGSize) -> some View {
+        if size.width < 540 {
+            compactLayout(size: size)
+        } else {
+            switch settings.nowPlayingMode {
+            case .classic:
+                regularLayout(size: size)
+            case .immersive:
+                padSplitLayout(size: size, full: false, style: .immersive)
+            case .minimal:
+                padSplitLayout(size: size, full: false, style: .minimal)
+            case .lyrics, .amll:
+                padSplitLayout(size: size, full: false, style: .amll)
+            case .vinyl:
+                padSplitLayout(size: size, full: false, style: .vinyl)
+            case .shelf:
+                shelfLandscapeLayout(size: size)
+            }
+        }
+    }
+
+    private enum PadSplitStyle {
+        case immersive
+        case minimal
+        case amll
+        case vinyl
+    }
+
+    /// 宽屏两栏：左边封面/唱片 + 右边歌词，底部一整条控制条。
+    /// `full` 为 true 时是隐藏功能栏后的全屏版式（更大的封面与留白）。
+    private func padSplitLayout(size: CGSize, full: Bool, style: PadSplitStyle) -> some View {
+        let horizontalPadding = full ? max(26, size.width * 0.045) : 20
+        let artworkLimit = min(size.width * (full ? 0.36 : 0.40), size.height * 0.52)
+        let artworkSize = max(110, min(full ? 440 : 300, artworkLimit))
+        let columnSpacing: CGFloat = full ? 36 : 22
+        let controlsWidth: CGFloat = full ? 560 : 420
+
+        return VStack(spacing: full ? 16 : 10) {
+            compactTrackMetaView
+                .padding(.top, compactTitleTopPadding)
+                .padding(.horizontal, horizontalPadding)
+
+            HStack(alignment: .center, spacing: columnSpacing) {
+                VStack(spacing: 12) {
+                    padSplitArtwork(style: style, size: artworkSize)
+                    if style == .immersive {
+                        MiniLyricsView {
+                            withAnimation(ImmersiveArtworkTransition.animation) {
+                                showLyricsOnMobile = true
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: 72)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+
+                padSplitLyrics(style: style)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .padding(.horizontal, horizontalPadding)
+            .frame(maxHeight: .infinity)
+
+            VStack(spacing: full ? 12 : 8) {
+                NowPlayingScrubber(onShowQuality: { activeSheet = .quality })
+                CompactTransportControls()
+                CompactVolumeControl()
+                    .frame(maxWidth: controlsWidth)
+            }
+            .padding(.horizontal, horizontalPadding + 4)
+            .padding(.bottom, full ? 20 : 8)
+        }
+    }
+
+    @ViewBuilder
+    private func padSplitArtwork(style: PadSplitStyle, size: CGFloat) -> some View {
+        switch style {
+        case .vinyl:
+            VinylTurntableView(
+                artworkImage: artworkImage,
+                isPlaying: player.isPlaying,
+                trackId: player.currentTrack?.id,
+                size: size,
+                onTap: {
+                    withAnimation(AppAnimation.standard) {
+                        showLyricsOnMobile = true
+                    }
+                },
+                onNextTrack: player.next,
+                onPreviousTrack: player.previous
+            )
+        default:
+            artworkView(size: size)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(AppAnimation.standard) {
+                        showLyricsOnMobile.toggle()
+                    }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private func padSplitLyrics(style: PadSplitStyle) -> some View {
+        switch style {
+        case .immersive:
+            IOSImmersiveLyricsColumn()
+        case .minimal:
+            IOSMinimalLyricsColumn {
+                showLyricsOnMobile = false
+            }
+        case .amll, .vinyl:
+            lyricsColumn
+        }
+    }
+    #endif
 
     private func regularLayout(size: CGSize) -> some View {
         // Everything below the artwork needs ~300pt; shrink the artwork on
@@ -655,7 +779,7 @@ struct NowPlayingView: View {
                 tracks: player.activeQueue,
                 currentIndex: player.currentIndex,
                 currentArtwork: artworkImage,
-                wide: UIDevice.current.userInterfaceIdiom == .pad,
+                wide: UIDevice.current.userInterfaceIdiom == .pad && fillsWindow,
                 onSelect: player.playQueueIndex
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -748,7 +872,7 @@ struct NowPlayingView: View {
                 tracks: player.activeQueue,
                 currentIndex: player.currentIndex,
                 currentArtwork: artworkImage,
-                wide: UIDevice.current.userInterfaceIdiom == .pad,
+                wide: UIDevice.current.userInterfaceIdiom == .pad && fillsWindow,
                 onSelect: player.playQueueIndex
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)

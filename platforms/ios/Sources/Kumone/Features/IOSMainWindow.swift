@@ -35,6 +35,10 @@ public struct IOSMainWindow: View {
     @State private var selectedTab: IOSTab = .home
     /// iPad 双栏：右侧默认常驻唱片架，点左侧功能项才换成对应页面。
     @State private var padShelfActive = true
+    /// 左侧功能栏折叠成图标轨道（可随时展开）。
+    @AppStorage("moumusic.padSidebarCollapsed") private var padSidebarCollapsed = false
+    /// 播放页全屏：功能栏完全隐藏，退出全屏后恢复。
+    @State private var padPlayerFullscreen = false
     @AppStorage("moumusic.home.bilibiliActive") private var bilibiliActive = false
     @AppStorage("moumusic.home.bilibiliSurface") private var bilibiliSurface = "videos"
     /// 「搜索」是独立小球：选中即弹出全屏搜索，再退回上一个功能页
@@ -193,15 +197,21 @@ public struct IOSMainWindow: View {
         }
     }
 
+    private var padSidebarWidth: CGFloat {
+        padSidebarCollapsed ? 76 : 248
+    }
+
     private var padSplitRoot: some View {
         HStack(spacing: 0) {
-            padSidebar
-                .frame(width: 248)
-                .background(.ultraThinMaterial)
-
-            Rectangle()
-                .fill(Color.primary.opacity(0.08))
-                .frame(width: 0.5)
+            if !padPlayerFullscreen {
+                padSidebar
+                    .frame(width: padSidebarWidth)
+                    .background(.ultraThinMaterial)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+                Rectangle()
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(width: 0.5)
+            }
 
             padContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -213,7 +223,13 @@ public struct IOSMainWindow: View {
             padShelfActive = true
             player.showNowPlaying = false
         }
-        .animation(.easeInOut(duration: 0.22), value: padShelfActive)
+        .onChange(of: padShelfActive) { active in
+            if !active { padPlayerFullscreen = false }
+        }
+        .animation(.easeInOut(duration: 0.28), value: padShelfActive)
+        // 唱片架隐藏功能栏进入全屏时，宽度与版式一起做动画。
+        .animation(.easeInOut(duration: 0.28), value: padPlayerFullscreen)
+        .animation(.easeInOut(duration: 0.28), value: padSidebarCollapsed)
         .fullScreenCover(isPresented: $showSearch) {
             tabStack(.search) { SearchView(query: "") }
         }
@@ -222,51 +238,84 @@ public struct IOSMainWindow: View {
     @ViewBuilder
     private var padContent: some View {
         if padShelfActive {
-            NowPlayingView(embedded: true)
+            NowPlayingView(embedded: true,
+                           fillsWindow: padPlayerFullscreen || padSidebarCollapsed)
                 .environmentObject(player)
                 .environmentObject(account)
                 .environmentObject(settings)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(Rectangle())
+                .overlay(alignment: .topLeading) {
+                    padFullscreenButton
+                        .padding(.top, 18)
+                        .padding(.leading, 18)
+                }
         } else {
             selectedPage
         }
     }
 
+    /// 播放页全屏开关：收起整个功能栏，播放器占满窗口；再点一次恢复。
+    private var padFullscreenButton: some View {
+        Button {
+            Haptics.tap()
+            withAnimation(.easeInOut(duration: 0.28)) {
+                padPlayerFullscreen.toggle()
+            }
+        } label: {
+            Image(systemName: padPlayerFullscreen
+                  ? "arrow.down.right.and.arrow.up.left"
+                  : "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36)
+                .background(.white.opacity(0.14), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(padPlayerFullscreen ? "退出全屏播放器" : "播放器全屏")
+    }
+
     private var padSidebar: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                Image(systemName: "waveform.circle.fill")
-                    .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(Theme.accent)
-                Text("Echo Music")
-                    .font(.system(size: 17, weight: .bold))
-                    .lineLimit(1)
+                if !padSidebarCollapsed {
+                    Image(systemName: "waveform.circle.fill")
+                        .font(.system(size: 26, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                    Text("Echo Music")
+                        .font(.system(size: 17, weight: .bold))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                padSidebarToggle
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, padSidebarCollapsed ? 12 : 14)
             .padding(.top, 18)
             .padding(.bottom, 10)
 
-            padRailButton(title: "唱片架", icon: "square.stack.3d.up", active: padShelfActive) {
+            padRailButton(title: "唱片架", icon: "square.stack.3d.up",
+                          active: padShelfActive, compact: padSidebarCollapsed) {
                 padShelfActive = true
             }
 
             Rectangle()
                 .fill(Color.primary.opacity(0.08))
                 .frame(height: 0.5)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, padSidebarCollapsed ? 10 : 14)
                 .padding(.vertical, 4)
 
             ForEach(barItems) { item in
                 padRailButton(title: item.title,
                               icon: item.icon,
-                              active: !padShelfActive && selectedTab == item.tab) {
+                              active: !padShelfActive && selectedTab == item.tab,
+                              compact: padSidebarCollapsed) {
                     selectedTab = item.tab
                     padShelfActive = false
                 }
             }
 
-            padRailButton(title: "搜索", icon: "magnifyingglass", active: showSearch) {
+            padRailButton(title: "搜索", icon: "magnifyingglass", active: showSearch,
+                          compact: padSidebarCollapsed) {
                 showSearch = true
             }
 
@@ -274,11 +323,12 @@ public struct IOSMainWindow: View {
 
             VStack(spacing: 8) {
                 padRailButton(title: "设置", icon: "gearshape",
-                              active: !padShelfActive && selectedTab == .settings) {
+                              active: !padShelfActive && selectedTab == .settings,
+                              compact: padSidebarCollapsed) {
                     selectedTab = .settings
                     padShelfActive = false
                 }
-                if player.hasCurrentTrack {
+                if player.hasCurrentTrack, !padSidebarCollapsed {
                     IOSMiniPlayerBar(presentation: .collapsed)
                         .padding(.horizontal, 8)
                 }
@@ -288,22 +338,46 @@ public struct IOSMainWindow: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
+    private var padSidebarToggle: some View {
+        Button {
+            Haptics.tap()
+            withAnimation(.easeInOut(duration: 0.28)) {
+                padSidebarCollapsed.toggle()
+            }
+        } label: {
+            Image(systemName: padSidebarCollapsed ? "chevron.right" : "chevron.left")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .background(Color.primary.opacity(0.06), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(padSidebarCollapsed ? "展开功能栏" : "收起功能栏")
+    }
+
     private func padRailButton(title: String, icon: String, active: Bool,
+                               compact: Bool = false,
                                action: @escaping () -> Void) -> some View {
         Button {
             Haptics.tap()
             action()
         } label: {
             HStack(spacing: 12) {
+                if compact { Spacer(minLength: 0) }
                 Image(systemName: icon)
                     .font(.system(size: 17, weight: .semibold))
                     .frame(width: 24)
-                Text(title)
-                    .font(.system(size: 15, weight: .semibold))
-                Spacer(minLength: 0)
+                if !compact {
+                    Text(title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                if compact { Spacer(minLength: 0) }
             }
             .foregroundStyle(active ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.primary.opacity(0.72)))
-            .padding(.horizontal, 12)
+            .padding(.horizontal, compact ? 0 : 12)
+            .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
             .frame(height: 42)
             .background {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)

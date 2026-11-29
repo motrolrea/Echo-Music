@@ -313,7 +313,9 @@ enum NeteaseAPI {
             "json": [
                 "id": trackID, "type": "song",
                 "mainsite": "1", "mainsiteWeb": "1",
-                "content": "id=\(sourceID)",
+                // 这里必须是网易云自己的歌曲 id：以前填三方音源 id 会被
+                // 服务端当成别的平台的播放，最近播放写不进去。
+                "content": "id=\(trackID)",
             ],
         ]])
     }
@@ -352,8 +354,23 @@ enum NeteaseAPI {
             // can still return a business error in a 2xx response, so do not
             // report a local sync until its JSON code explicitly succeeds.
             let result = try client.decoded(CodeOnly.self, from: response)
+            await MainActor.run {
+                DiagnosticLogStore.shared.append(
+                    level: result.code == 200 ? .info : .warning,
+                    category: "网易云时长",
+                    message: result.code == 200 ? "听歌时长已计入" : "听歌时长被网易云拒绝",
+                    detail: "code=\(result.code)\n\(logs)"
+                )
+            }
             return result.code == 200
         } catch {
+            await MainActor.run {
+                DiagnosticLogStore.shared.append(
+                    level: .warning, category: "网易云时长",
+                    message: "听歌时长上报失败",
+                    detail: "\(error.localizedDescription)\n\(logs)"
+                )
+            }
             return false
         }
     }
