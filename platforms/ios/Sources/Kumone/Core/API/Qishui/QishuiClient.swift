@@ -54,11 +54,7 @@ final class QishuiClient {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         applyCommonHeaders(&request, cookie: cookie)
-        let (body, http) = try await send(request)
-        guard let root = body as? [String: Any] else {
-            throw QishuiError(.invalidResponse, "汽水返回结构无法识别")
-        }
-        return (root, http.statusCode)
+        return try await sendProbe(request)
     }
 
     func probePost(path: String, extras: [String: String] = [:],
@@ -179,15 +175,29 @@ final class QishuiClient {
 
     // MARK: - Signing
 
+    /// 诊断用:走第三方签名(ms_token / a_bogus / X-SS-STUB),同样不按业务码抛错。
+    /// 任务/福利接口在带登录态时会被风控拦下,需要对比签名前后的差别。
+    func probeSigned(method: String, path: String, extras: [String: String] = [:],
+                     body: [String: Any] = [:], cookie: String? = nil) async throws -> ([String: Any], Int) {
+        try await signedRaw(method: method, path: path, extras: extras, body: body, cookie: cookie)
+    }
+
     private func signed(method: String, path: String, extras: [String: String],
                         body: [String: Any]?, cookie: String?) async throws -> [String: Any] {
+        let (root, _) = try await signedRaw(method: method, path: path, extras: extras,
+                                            body: body ?? [:], cookie: cookie)
+        return try checked(root)
+    }
+
+    private func signedRaw(method: String, path: String, extras: [String: String],
+                           body: [String: Any], cookie: String?) async throws -> ([String: Any], Int) {
         guard let unsigned = QishuiProtocol.url(path: path, extras: extras) else {
             throw QishuiError(.invalidResponse, "汽水接口地址无效")
         }
-        let payload = try body.map(jsonData) ?? Data()
+        let payload = try jsonData(body)
         var headers = signHeaders(cookie: cookie, stub: QishuiProtocol.md5Hex(payload))
         let signed = try await sign(url: unsigned.absoluteString, method: method,
-                                    body: body ?? [:], headers: headers)
+                                    body: body, headers: headers)
         guard var components = URLComponents(url: unsigned, resolvingAgainstBaseURL: false) else {
             throw QishuiError(.invalidResponse, "汽水接口地址无效")
         }
@@ -206,8 +216,11 @@ final class QishuiClient {
             request.setValue(value, forHTTPHeaderField: key)
         }
         if method != "GET" { request.httpBody = payload }
-        let (responseBody, _) = try await send(request)
-        return try checked(responseBody)
+        let (responseBody, http) = try await send(request)
+        guard let root = responseBody as? [String: Any] else {
+            throw QishuiError(.invalidResponse, "汽水返回结构无法识别")
+        }
+        return (root, http.statusCode)
     }
 
     private struct SignedRequest {

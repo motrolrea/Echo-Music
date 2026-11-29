@@ -41,28 +41,53 @@ final class QishuiRewardService: ObservableObject {
 
         var notes: [String] = []
 
-        do {
-            let (root, code) = try await QishuiClient.shared.probePost(
-                path: "/luna/ads/reward/receive", body: [:], cookie: cookie
-            )
-            notes.append("receive HTTP \(code)\n\(Self.preview(root))")
+        // 带登录态时这两个接口会被风控拦（1000006 / HTTP 400），
+        // 依次尝试「签名 → 普通 → 匿名」，把每种结果都写进日志。
+        let receiveAttempts: [(String, () async throws -> ([String: Any], Int))] = [
+            ("receive 签名POST", {
+                try await QishuiClient.shared.probeSigned(
+                    method: "POST", path: "/luna/ads/reward/receive", body: [:], cookie: cookie)
+            }),
+            ("receive 普通POST", {
+                try await QishuiClient.shared.probePost(
+                    path: "/luna/ads/reward/receive", body: [:], cookie: cookie)
+            }),
+            ("receive 匿名POST", {
+                try await QishuiClient.shared.probePost(path: "/luna/ads/reward/receive", body: [:])
+            }),
+        ]
+        let hasEntitlement: ([String: Any]) -> Bool = { root in
+            root["play_entitlements"] != nil
+                || ((root["data"] as? [String: Any])?["play_entitlements"] != nil)
+        }
+        if let root = await Self.firstSuccess(receiveAttempts, accept: hasEntitlement, notes: &notes) {
             entitlement = Self.parseEntitlement(root)
-        } catch {
-            notes.append("receive 失败：\(error.localizedDescription)")
         }
 
-        do {
-            let (root, code) = try await QishuiClient.shared.probeGet(
-                path: "/luna/treasure/task/view", cookie: cookie
-            )
-            notes.append("task/view HTTP \(code)\n\(Self.preview(root))")
+        let viewAttempts: [(String, () async throws -> ([String: Any], Int))] = [
+            ("task/view 普通GET", {
+                try await QishuiClient.shared.probeGet(
+                    path: "/luna/treasure/task/view", cookie: cookie)
+            }),
+            ("task/view 签名GET", {
+                try await QishuiClient.shared.probeSigned(
+                    method: "GET", path: "/luna/treasure/task/view", cookie: cookie)
+            }),
+            ("task/view 普通POST", {
+                try await QishuiClient.shared.probePost(
+                    path: "/luna/treasure/task/view", body: [:], cookie: cookie)
+            }),
+            ("task/view 签名POST", {
+                try await QishuiClient.shared.probeSigned(
+                    method: "POST", path: "/luna/treasure/task/view", body: [:], cookie: cookie)
+            }),
+        ]
+        if let root = await Self.firstSuccess(viewAttempts, notes: &notes) {
             let parsed = Self.parseTasks(root)
             tasks = parsed
             if parsed.isEmpty {
                 notes.append("没有解析到任务条目")
             }
-        } catch {
-            notes.append("task/view 失败：\(error.localizedDescription)")
         }
 
         if entitlement == nil && tasks.isEmpty {
@@ -86,20 +111,29 @@ final class QishuiRewardService: ObservableObject {
             "token": task.adToken.isEmpty ? task.token : task.adToken,
             "task_id": task.taskID.isEmpty ? task.adTaskID : task.taskID,
         ]
-        // 服务端字段结构还在摸索：先带上 do_action_path，失败再退化为只带 common_args。
-        let attempts: [[String: Any]] = [
-            ["common_args": commonArgs, "do_action_path": task.actionPath],
-            ["common_args": commonArgs],
+        // 服务端字段结构还在摸索：先带上 do_action_path，失败再退化，
+        // 最后再用签名请求试一次。
+        let attempts: [(String, [String: Any], Bool)] = [
+            ("普通带路径", ["common_args": commonArgs, "do_action_path": task.actionPath], false),
+            ("普通仅参数", ["common_args": commonArgs], false),
+            ("签名带路径", ["common_args": commonArgs, "do_action_path": task.actionPath], true),
         ]
         var notes = ["任务：\(task.type) · \(task.title)", "路径：\(path)"]
-        for (index, body) in attempts.enumerated() {
+        for (index, attempt) in attempts.enumerated() {
+            let (label, body, signed) = attempt
             do {
-                let (root, code) = try await QishuiClient.shared.probePost(
-                    path: path, body: body, cookie: cookie
-                )
+                let response: ([String: Any], Int)
+                if signed {
+                    response = try await QishuiClient.shared.probeSigned(
+                        method: "POST", path: path, body: body, cookie: cookie)
+                } else {
+                    response = try await QishuiClient.shared.probePost(
+                        path: path, body: body, cookie: cookie)
+                }
+                let (root, code) = response
                 let status = QishuiFields.int(root["status_code"]) ?? -1
                 let message = QishuiFields.text(root["status_msg"]) ?? "-"
-                notes.append("尝试\(index + 1) HTTP \(code) status=\(status) msg=\(message)")
+                notes.append("尝试\(index + 1) \(label) HTTP \(code) status=\(status) msg=\(message)")
                 notes.append(Self.preview(root))
                 if status == 0 {
                     DiagnosticLogStore.shared.append(
@@ -154,6 +188,28 @@ final class QishuiRewardService: ObservableObject {
             }
         }
         statusMessage = total > 0 ? "本轮领取 \(total) 个任务" : "没有可领取的任务"
+    }
+
+    // MARK: - 请求
+
+    /// 依次执行候选请求，返回第一个业务码为 0（且满足 `accept`）的返回。
+    /// 每种尝试的 HTTP 码、业务码和原始 JSON 都写进 notes，方便回传日志定位。
+    private static func firstSuccess(
+        _ attempts: [(String, () async throws -> ([String: Any], Int))],
+        accept: (([String: Any]) -> Bool)? = nil,
+        notes: inout [String]
+    ) async -> [String: Any]? {
+        for (label, operation) in attempts {
+            do {
+                let (root, code) = try await operation()
+                let status = QishuiFields.int(root["status_code"]) ?? -1
+                notes.append("\(label) HTTP \(code) status=\(status)\n\(preview(root))")
+                if status == 0, accept?(root) ?? true { return root }
+            } catch {
+                notes.append("\(label) 失败：\(error.localizedDescription)")
+            }
+        }
+        return nil
     }
 
     // MARK: - 解析
@@ -255,6 +311,8 @@ struct QishuiRewardEntitlement {
     let buckets: [Int]
 
     var remainingText: String {
+        // 汽水用 -1 表示「这一档没有时长」，全部为负说明服务端没给数据。
+        if buckets.allSatisfy({ $0 < 0 }) { return "—" }
         guard remainingMilliseconds > 0 else { return "0 分钟" }
         let minutes = remainingMilliseconds / 60000
         if minutes >= 60 {

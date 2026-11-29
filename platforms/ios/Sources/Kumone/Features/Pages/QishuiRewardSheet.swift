@@ -19,6 +19,12 @@ struct QishuiRewardSheet: View {
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    if let status = service.statusMessage, status != message {
+                        Text(status)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     taskSection
                     footnote
                 }
@@ -115,7 +121,7 @@ struct QishuiRewardSheet: View {
             Text("今日任务")
                 .font(.headline)
             if service.tasks.isEmpty {
-                Text(service.isLoading ? "正在读取…" : "没有读取到任务，可能登录态已失效。")
+                Text(service.isLoading ? "正在读取…" : "没有读取到任务，可能登录态失效或被风控，详情见诊断日志。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 12)
