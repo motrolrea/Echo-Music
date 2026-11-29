@@ -44,6 +44,39 @@ final class QishuiClient {
         return try checked(responseBody)
     }
 
+    /// 诊断用：返回原始 JSON 与 HTTP 状态码，不按业务码抛错。
+    /// 福利/任务接口的字段结构还在摸索，需要看到服务端的原始返回。
+    func probeGet(path: String, extras: [String: String] = [:],
+                  cookie: String? = nil) async throws -> ([String: Any], Int) {
+        guard let url = QishuiProtocol.url(path: path, extras: extras) else {
+            throw QishuiError(.invalidResponse, "汽水接口地址无效")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        applyCommonHeaders(&request, cookie: cookie)
+        let (body, http) = try await send(request)
+        guard let root = body as? [String: Any] else {
+            throw QishuiError(.invalidResponse, "汽水返回结构无法识别")
+        }
+        return (root, http.statusCode)
+    }
+
+    func probePost(path: String, extras: [String: String] = [:],
+                   body: [String: Any] = [:], cookie: String? = nil) async throws -> ([String: Any], Int) {
+        guard let url = QishuiProtocol.url(path: path, extras: extras) else {
+            throw QishuiError(.invalidResponse, "汽水接口地址无效")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        applyCommonHeaders(&request, cookie: cookie)
+        request.httpBody = try jsonData(body)
+        let (responseBody, http) = try await send(request)
+        guard let root = responseBody as? [String: Any] else {
+            throw QishuiError(.invalidResponse, "汽水返回结构无法识别")
+        }
+        return (root, http.statusCode)
+    }
+
     func signedGet(path: String, extras: [String: String] = [:],
                    cookie: String? = nil) async throws -> [String: Any] {
         try await signed(method: "GET", path: path, extras: extras, body: nil, cookie: cookie)

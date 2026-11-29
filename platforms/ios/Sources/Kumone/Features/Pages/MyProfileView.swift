@@ -23,6 +23,7 @@ struct MyProfileView: View {
     @State private var showQQMusicLogin = false
     @State private var showKugouLogin = false
     @State private var showQishuiLogin = false
+    @State private var showQishuiReward = false
     @State private var showMiguLogin = false
     @State private var showBilibiliLogin = false
     @State private var showMoumusicProfileEditor = false
@@ -171,6 +172,9 @@ struct MyProfileView: View {
         }
         .sheet(isPresented: $showQishuiLogin) {
             QishuiLoginSheet()
+        }
+        .sheet(isPresented: $showQishuiReward) {
+            QishuiRewardSheet()
         }
         .sheet(isPresented: $showMiguLogin) {
             ProviderWebLoginSheet(provider: .migu) { cookie in
@@ -696,6 +700,32 @@ struct MyProfileView: View {
                 ) { showQishuiLogin = true }
                 playlistSectionCard {
                     QishuiAccountLibrary()
+                }
+                if qishui.isLoggedIn {
+                    MouGlassCard(cornerRadius: 20, padding: 14) {
+                        Button {
+                            showQishuiReward = true
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "gift.fill")
+                                    .font(.title3)
+                                    .foregroundStyle(.pink)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("汽水福利 · 免费听歌时长")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Text("查看剩余免费时长与今日任务，可尝试一键领取")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             case .mg:
                 miguProfile
