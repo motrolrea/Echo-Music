@@ -35,10 +35,8 @@ public struct IOSMainWindow: View {
     @State private var selectedTab: IOSTab = .home
     /// iPad 双栏：右侧默认常驻唱片架，点左侧功能项才换成对应页面。
     @State private var padShelfActive = true
-    /// 左侧功能栏折叠成图标轨道（可随时展开）。
+    /// 左侧功能栏折叠后完全隐藏，播放页占满整窗（可随时展开）。
     @AppStorage("moumusic.padSidebarCollapsed") private var padSidebarCollapsed = false
-    /// 播放页全屏：功能栏完全隐藏，退出全屏后恢复。
-    @State private var padPlayerFullscreen = false
     @AppStorage("moumusic.home.bilibiliActive") private var bilibiliActive = false
     @AppStorage("moumusic.home.bilibiliSurface") private var bilibiliSurface = "videos"
     /// 「搜索」是独立小球：选中即弹出全屏搜索，再退回上一个功能页
@@ -209,38 +207,38 @@ public struct IOSMainWindow: View {
         }
     }
 
-    private var padSidebarWidth: CGFloat {
-        padSidebarCollapsed ? 76 : 248
-    }
-
     private var padSplitRoot: some View {
-        HStack(spacing: 0) {
-            if !padPlayerFullscreen {
+        HStack(spacing: 10) {
+            if !padSidebarCollapsed {
                 padSidebar
-                    .frame(width: padSidebarWidth)
-                    .background(.ultraThinMaterial)
+                    .frame(width: 248)
                     .transition(.move(edge: .leading).combined(with: .opacity))
-                Rectangle()
-                    .fill(Color.primary.opacity(0.08))
-                    .frame(width: 0.5)
             }
 
             padContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(PadSidebarPalette.panel,
+                            in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(alignment: .topLeading) {
+                    // 功能栏收起后播放页占满整窗，左上角留一个按钮把功能栏叫回来。
+                    if padSidebarCollapsed {
+                        padSidebarExpandButton
+                            .padding(.top, 16)
+                            .padding(.leading, 16)
+                    }
+                }
         }
-        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .padding(10)
+        .background(PadSidebarPalette.window.ignoresSafeArea())
         // iPad 不盖全屏播放页：任何「打开正在播放」都回到右侧常驻唱片架。
         .onChange(of: player.showNowPlaying) { show in
             guard show else { return }
             padShelfActive = true
             player.showNowPlaying = false
         }
-        .onChange(of: padShelfActive) { active in
-            if !active { padPlayerFullscreen = false }
-        }
         .animation(.easeInOut(duration: 0.28), value: padShelfActive)
-        // 唱片架隐藏功能栏进入全屏时，宽度与版式一起做动画。
-        .animation(.easeInOut(duration: 0.28), value: padPlayerFullscreen)
+        // 收起功能栏即进入全屏唱片区，宽度与版式一起做动画。
         .animation(.easeInOut(duration: 0.28), value: padSidebarCollapsed)
         .fullScreenCover(isPresented: $showSearch) {
             tabStack(.search) { SearchView(query: "") }
@@ -251,156 +249,266 @@ public struct IOSMainWindow: View {
     private var padContent: some View {
         if padShelfActive {
             NowPlayingView(embedded: true,
-                           fillsWindow: padPlayerFullscreen || padSidebarCollapsed)
+                           fillsWindow: padSidebarCollapsed)
                 .environmentObject(player)
                 .environmentObject(account)
                 .environmentObject(settings)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipShape(Rectangle())
-                .overlay(alignment: .topLeading) {
-                    padFullscreenButton
-                        .padding(.top, 18)
-                        .padding(.leading, 18)
-                }
         } else {
             selectedPage
         }
     }
 
-    /// 播放页全屏开关：收起整个功能栏，播放器占满窗口；再点一次恢复。
-    private var padFullscreenButton: some View {
+    /// 收起功能栏后浮在播放页左上角的展开按钮。
+    private var padSidebarExpandButton: some View {
         Button {
             Haptics.tap()
             withAnimation(.easeInOut(duration: 0.28)) {
-                padPlayerFullscreen.toggle()
+                padSidebarCollapsed = false
             }
         } label: {
-            Image(systemName: padPlayerFullscreen
-                  ? "arrow.down.right.and.arrow.up.left"
-                  : "arrow.up.left.and.arrow.down.right")
-                .font(.system(size: 14, weight: .semibold))
+            Image(systemName: "sidebar.left")
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 36, height: 36)
-                .background(.white.opacity(0.14), in: Circle())
+                .background(Color.black.opacity(0.32),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(padPlayerFullscreen ? "退出全屏播放器" : "播放器全屏")
+        .accessibilityLabel("展开功能栏")
     }
 
+    /// 左侧功能栏：对齐网页 three.js 原型的深色卡片样式（红色高亮、歌单分组）。
     private var padSidebar: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                if !padSidebarCollapsed {
-                    Image(systemName: "waveform.circle.fill")
-                        .font(.system(size: 26, weight: .semibold))
-                        .foregroundStyle(Theme.accent)
-                    Text("Echo Music")
-                        .font(.system(size: 17, weight: .bold))
-                        .lineLimit(1)
+                ZStack {
+                    Circle().fill(PadSidebarPalette.accent)
+                    Image(systemName: "music.note")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
                 }
+                .frame(width: 32, height: 32)
+
                 Spacer(minLength: 0)
+
+                Button {
+                    Haptics.tap()
+                    padShelfActive = false
+                    selectedTab = .profile
+                    profilePath = NavigationPath()
+                } label: {
+                    Image(systemName: "person.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(PadSidebarPalette.primaryText.opacity(0.85))
+                        .frame(width: 30, height: 30)
+                        .background(PadSidebarPalette.circle, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("我的")
+
                 padSidebarToggle
             }
-            .padding(.horizontal, padSidebarCollapsed ? 12 : 14)
-            .padding(.top, 18)
-            .padding(.bottom, 10)
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 14)
 
-            padRailButton(title: "唱片架", icon: "square.stack.3d.up",
-                          active: padShelfActive, compact: padSidebarCollapsed) {
-                padShelfActive = true
-            }
+            Text("音乐")
+                .font(.system(size: 26, weight: .bold))
+                .foregroundStyle(PadSidebarPalette.primaryText)
+                .padding(.horizontal, 18)
+                .padding(.bottom, 12)
 
-            Rectangle()
-                .fill(Color.primary.opacity(0.08))
-                .frame(height: 0.5)
-                .padding(.horizontal, padSidebarCollapsed ? 10 : 14)
-                .padding(.vertical, 4)
+            // 中间功能项与歌单可能超出屏幕高度，允许单独滚动。
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    padNavItem(title: "唱片架", icon: "square.stack.3d.up",
+                               active: padShelfActive) {
+                        padShelfActive = true
+                    }
 
-            ForEach(barItems) { item in
-                padRailButton(title: item.title,
-                              icon: item.icon,
-                              active: !padShelfActive && selectedTab == item.tab,
-                              compact: padSidebarCollapsed) {
-                    selectedTab = item.tab
-                    padShelfActive = false
+                    ForEach(barItems) { item in
+                        padNavItem(title: item.title, icon: item.icon,
+                                   active: !padShelfActive && selectedTab == item.tab) {
+                            selectedTab = item.tab
+                            padShelfActive = false
+                        }
+                    }
+
+                    padNavItem(title: "搜索", icon: "magnifyingglass", active: showSearch) {
+                        showSearch = true
+                    }
+
+                    Rectangle()
+                        .fill(Color.white.opacity(0.07))
+                        .frame(height: 0.5)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 12)
+
+                    padSidebarSection("歌单") {
+                        padSidebarLink(title: "所有歌单", icon: "music.note.list",
+                                       active: !padShelfActive && selectedTab == .playlists) {
+                            selectedTab = .playlists
+                            padShelfActive = false
+                        }
+                        if sidebarPlaylists.isEmpty {
+                            Text("暂无已同步歌单")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(PadSidebarPalette.secondaryText)
+                                .padding(.horizontal, 22)
+                                .padding(.vertical, 4)
+                        } else {
+                            ForEach(sidebarPlaylists) { playlist in
+                                padSidebarLink(title: playlist.name, icon: "music.note",
+                                               active: false) {
+                                    openPlaylist(playlist.id)
+                                }
+                            }
+                        }
+                    }
+
+                    padSidebarSection("播放列表") {
+                        padSidebarLink(title: "最近播放", icon: "clock.arrow.circlepath",
+                                       active: false) {
+                            padShelfActive = false
+                            selectedTab = .profile
+                            profilePath = NavigationPath()
+                            profilePath.append(Destination.recents)
+                        }
+                    }
                 }
             }
 
-            padRailButton(title: "搜索", icon: "magnifyingglass", active: showSearch,
-                          compact: padSidebarCollapsed) {
-                showSearch = true
-            }
-
-            Spacer(minLength: 0)
-
-            VStack(spacing: 8) {
-                padRailButton(title: "设置", icon: "gearshape",
-                              active: !padShelfActive && selectedTab == .settings,
-                              compact: padSidebarCollapsed) {
+            VStack(spacing: 6) {
+                padNavItem(title: "设置", icon: "gearshape",
+                           active: !padShelfActive && selectedTab == .settings) {
                     selectedTab = .settings
                     padShelfActive = false
                 }
-                if player.hasCurrentTrack, !padSidebarCollapsed {
+                if player.hasCurrentTrack {
                     IOSMiniPlayerBar(presentation: .collapsed)
                         .padding(.horizontal, 8)
                 }
             }
-            .padding(.bottom, 14)
+            .padding(.bottom, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(PadSidebarPalette.panel,
+                    in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .environment(\.colorScheme, .dark)
+    }
+
+    /// 歌单栏里最多展示的已同步歌单数，再多就去「所有歌单」看。
+    private var sidebarPlaylists: [PlaylistSummary] {
+        Array((account.createdPlaylists + account.subscribedPlaylists).prefix(5))
+    }
+
+    private func openPlaylist(_ id: Int) {
+        padShelfActive = false
+        selectedTab = .playlists
+        playlistsPath = NavigationPath()
+        playlistsPath.append(Destination.playlist(id))
     }
 
     private var padSidebarToggle: some View {
         Button {
             Haptics.tap()
             withAnimation(.easeInOut(duration: 0.28)) {
-                padSidebarCollapsed.toggle()
+                padSidebarCollapsed = true
             }
         } label: {
-            Image(systemName: padSidebarCollapsed ? "chevron.right" : "chevron.left")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(.secondary)
+            Image(systemName: "chevron.left")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(PadSidebarPalette.primaryText.opacity(0.62))
                 .frame(width: 28, height: 28)
-                .background(Color.primary.opacity(0.06), in: Circle())
+                .background(PadSidebarPalette.circle, in: Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(padSidebarCollapsed ? "展开功能栏" : "收起功能栏")
+        .accessibilityLabel("隐藏功能栏")
     }
 
-    private func padRailButton(title: String, icon: String, active: Bool,
-                               compact: Bool = false,
-                               action: @escaping () -> Void) -> some View {
+    private func padSidebarSection<Content: View>(
+        _ title: String,
+        @ViewBuilder _ content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(PadSidebarPalette.secondaryText)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(PadSidebarPalette.secondaryText.opacity(0.7))
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 4)
+
+            content()
+        }
+        .padding(.bottom, 10)
+    }
+
+    private func padNavItem(title: String, icon: String, active: Bool,
+                            action: @escaping () -> Void) -> some View {
         Button {
             Haptics.tap()
             action()
         } label: {
             HStack(spacing: 12) {
-                if compact { Spacer(minLength: 0) }
                 Image(systemName: icon)
-                    .font(.system(size: 17, weight: .semibold))
-                    .frame(width: 24)
-                if !compact {
-                    Text(title)
-                        .font(.system(size: 15, weight: .semibold))
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                if compact { Spacer(minLength: 0) }
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(width: 22)
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
             }
-            .foregroundStyle(active ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Color.primary.opacity(0.72)))
-            .padding(.horizontal, compact ? 0 : 12)
-            .frame(maxWidth: .infinity, alignment: compact ? .center : .leading)
-            .frame(height: 42)
+            .foregroundStyle(active ? PadSidebarPalette.accent
+                                    : PadSidebarPalette.primaryText.opacity(0.78))
+            .padding(.horizontal, 12)
+            .frame(height: 40)
             .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(active ? Theme.accent.opacity(0.14) : Color.clear)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(active ? PadSidebarPalette.accentFill : Color.clear)
             }
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 8)
         .accessibilityLabel(title)
         .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private func padSidebarLink(title: String, icon: String, active: Bool,
+                                action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 18)
+                Text(title)
+                    .font(.system(size: 13.5))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(active ? PadSidebarPalette.accent
+                                    : PadSidebarPalette.primaryText.opacity(0.66))
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(active ? PadSidebarPalette.accentFill : Color.clear)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .accessibilityLabel(title)
     }
 
     @available(iOS 18.0, *)
@@ -838,6 +946,17 @@ public struct IOSMainWindow: View {
 
 enum IOSTab: Hashable {
     case home, explore, search, playlists, profile, settings
+}
+
+/// iPad 左侧功能栏配色：取自网页 three.js 原型截图。
+private enum PadSidebarPalette {
+    static let window = Color(red: 10 / 255, green: 10 / 255, blue: 12 / 255)
+    static let panel = Color(red: 22 / 255, green: 22 / 255, blue: 24 / 255)
+    static let accent = Color(red: 229 / 255, green: 60 / 255, blue: 74 / 255)
+    static let accentFill = Color(red: 76 / 255, green: 38 / 255, blue: 44 / 255)
+    static let primaryText = Color(red: 245 / 255, green: 245 / 255, blue: 247 / 255)
+    static let secondaryText = Color(white: 1, opacity: 0.45)
+    static let circle = Color(red: 58 / 255, green: 58 / 255, blue: 62 / 255)
 }
 
 extension IOSMainWindow {
