@@ -174,21 +174,30 @@ public struct IOSMainWindow: View {
     @ViewBuilder
     private var presentationRoot: some View {
         if UIDevice.current.userInterfaceIdiom == .phone {
-            if #available(iOS 18.0, *) {
-                zoomNowPlayingRoot
-            } else {
-                legacyPresentationRoot
-            }
+            phoneStyleRoot
         } else {
             padRoot
         }
     }
 
-    /// iPad 双栏：左侧功能栏，右侧常驻唱片架（点功能项切换为对应页面）。
+    /// 手机版式的根视图：底部功能栏 + 迷你播放器 + 全屏播放页。
+    /// iPad 竖屏也用这一套，和手机保持一致。
+    @ViewBuilder
+    private var phoneStyleRoot: some View {
+        if #available(iOS 18.0, *) {
+            zoomNowPlayingRoot
+        } else {
+            legacyPresentationRoot
+        }
+    }
+
+    /// iPad：竖屏同手机；横屏才切到左侧功能栏 + 常驻播放页的双栏版式。
     @ViewBuilder
     private var padRoot: some View {
         GeometryReader { geo in
-            if geo.size.width < 720 {
+            if geo.size.height > geo.size.width {
+                phoneStyleRoot
+            } else if geo.size.width < 720 {
                 // Slide Over / 窄分屏放不下两栏，退回单栏并在需要时全屏弹出播放页。
                 appContent
                     .fullScreenCover(isPresented: $player.showNowPlaying) {

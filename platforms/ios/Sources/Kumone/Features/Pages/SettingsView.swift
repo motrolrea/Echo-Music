@@ -61,10 +61,11 @@ struct SettingsView: View {
     @State private var settingsQuery = ""
     @State private var settingsPage: SettingsCategory?
 
-    /// iPad 走双栏功能栏，没有会随滚动收起的底栏，隐藏对应开关。
-    private var isPad: Bool {
+    /// iPad 横屏走左侧功能栏，没有会随滚动收起的底栏，因此只在竖屏（或手机）显示该开关。
+    private var hidesTabBarMinimizeToggle: Bool {
         #if os(iOS)
         UIDevice.current.userInterfaceIdiom == .pad
+            && UIScreen.main.bounds.width > UIScreen.main.bounds.height
         #else
         false
         #endif
@@ -560,7 +561,7 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Toggle("全局漂浮特效", isOn: $floatingEffects)
-                if !isPad {
+                if !hidesTabBarMinimizeToggle {
                     Toggle("滚动时收起底栏", isOn: $tabBarMinimizes)
                 }
                 VStack(alignment: .leading, spacing: 10) {
