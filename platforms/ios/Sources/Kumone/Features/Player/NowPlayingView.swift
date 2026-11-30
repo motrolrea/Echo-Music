@@ -865,7 +865,7 @@ struct NowPlayingView: View {
     /// 唱片架下方的歌词预览：上一句 / 当前句 / 下一句，和网页版一致。
     private var shelfLyricsPreview: some View {
         let lines = player.lyrics?.lines ?? []
-        let active = lyricsCursor.activeIndex
+        let active = lyricsCursor.activeIndex ?? 0
         return VStack(spacing: 4) {
             if lines.isEmpty {
                 Text(player.lyrics == nil ? "歌词加载中" : "暂无歌词")
