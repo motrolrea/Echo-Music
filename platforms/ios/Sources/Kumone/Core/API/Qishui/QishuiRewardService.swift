@@ -40,64 +40,98 @@ final class QishuiRewardService: ObservableObject {
         defer { isLoading = false }
 
         var notes: [String] = []
-
-        // 带登录态时 receive 会被风控拦（1000006），
-        // 依次尝试「普通 → 配 CSRF 头 → 去掉 CSRF Cookie → 匿名 → 签名」。
         let csrfHeaders: [String: String] = QishuiProtocol.csrfToken(cookie)
             .map { ["X-CSRF-Token": $0] } ?? [:]
-        let cookieWithoutCSRF = QishuiProtocol.accountCookie(
-            cookie, excluding: ["passport_csrf_token", "passport_csrf_token_default"])
-        let receiveAttempts: [(String, () async throws -> ([String: Any], Int))] = [
-            ("receive 普通POST", {
-                try await QishuiClient.shared.probePost(
-                    path: "/luna/ads/reward/receive", body: [:], cookie: cookie)
-            }),
-            ("receive 普通POST+CSRF", {
-                try await QishuiClient.shared.probePost(
-                    path: "/luna/ads/reward/receive", body: [:], cookie: cookie,
+
+        // 1) 订阅/权益接口：免费听歌时长（play_entitlements）与每日任务
+        //    （daily_reward_tasks / reward_task_guides）都在 GetMySubscriptionResponse 里。
+        let subscriptionAttempts: [(String, () async throws -> ([String: Any], Int))] = [
+            ("subscription GET", {
+                try await QishuiClient.shared.probeGet(
+                    path: "/luna/commerce/me/subscription", cookie: cookie,
                     extraHeaders: csrfHeaders)
             }),
-            ("receive 普通POST 无csrfCookie", {
-                try await QishuiClient.shared.probePost(
-                    path: "/luna/ads/reward/receive", body: [:], cookie: cookieWithoutCSRF)
-            }),
-            ("receive 匿名POST", {
-                try await QishuiClient.shared.probePost(path: "/luna/ads/reward/receive", body: [:])
-            }),
-            ("receive 签名POST", {
+            ("subscription GET 签名", {
                 try await QishuiClient.shared.probeSigned(
-                    method: "POST", path: "/luna/ads/reward/receive", body: [:], cookie: cookie)
+                    method: "GET", path: "/luna/commerce/me/subscription", cookie: cookie)
             }),
         ]
-        let hasEntitlement: ([String: Any]) -> Bool = { root in
-            root["play_entitlements"] != nil
-                || ((root["data"] as? [String: Any])?["play_entitlements"] != nil)
-        }
-        if let root = await Self.firstSuccess(receiveAttempts, accept: hasEntitlement, notes: &notes) {
-            entitlement = Self.parseEntitlement(root)
-        }
-
-        // 任务清单：汽水的金币/福利页 Lynx 模板走的是
-        // GET /luna/treasure/task/page/v2?scene=...（scene 由页面传入）。
-        // 拿不到页面参数就按常见 scene 逐个试，第一个能解析出任务的采用。
-        for scene in Self.pageScenes {
+        for (label, operation) in subscriptionAttempts {
             do {
-                var extras: [String: String] = [:]
-                if !scene.isEmpty { extras["scene"] = scene }
-                let (root, code) = try await QishuiClient.shared.probeGet(
-                    path: "/luna/treasure/task/page/v2", extras: extras, cookie: cookie)
-                let parsed = Self.parseTasks(root)
-                let label = scene.isEmpty ? "(空)" : scene
-                notes.append("task/page/v2 scene=\(label) HTTP \(code) 解析到 \(parsed.count) 个任务\n\(Self.preview(root))")
-                if !parsed.isEmpty {
-                    tasks = parsed
+                let (root, code) = try await operation()
+                let status = QishuiFields.int(root["status_code"]) ?? -1
+                notes.append("\(label) HTTP \(code) status=\(status)\n\(Self.preview(root))")
+                if status == 0 {
+                    if entitlement == nil, let parsed = Self.parseEntitlementDeep(root) {
+                        entitlement = parsed
+                    }
+                    let parsedTasks = Self.parseSubscriptionTasks(root)
+                    if !parsedTasks.isEmpty { tasks = parsedTasks }
                     break
                 }
             } catch {
-                notes.append("task/page/v2 scene=\(scene) 失败：\(error.localizedDescription)")
+                notes.append("\(label) 失败：\(error.localizedDescription)")
             }
         }
-        if tasks.isEmpty { notes.append("所有 scene 都没有解析到任务") }
+
+        // 2) 兜底：receive 接口。带登录态会被风控拦（1000006），
+        //    所以先试签名与 CSRF，最后才匿名。
+        if entitlement == nil {
+            let cookieWithoutCSRF = QishuiProtocol.accountCookie(
+                cookie, excluding: ["passport_csrf_token", "passport_csrf_token_default"])
+            let receiveAttempts: [(String, () async throws -> ([String: Any], Int))] = [
+                ("receive 签名POST", {
+                    try await QishuiClient.shared.probeSigned(
+                        method: "POST", path: "/luna/ads/reward/receive", body: [:], cookie: cookie)
+                }),
+                ("receive 普通POST+CSRF", {
+                    try await QishuiClient.shared.probePost(
+                        path: "/luna/ads/reward/receive", body: [:], cookie: cookie,
+                        extraHeaders: csrfHeaders)
+                }),
+                ("receive 普通POST", {
+                    try await QishuiClient.shared.probePost(
+                        path: "/luna/ads/reward/receive", body: [:], cookie: cookie)
+                }),
+                ("receive 普通POST 无csrfCookie", {
+                    try await QishuiClient.shared.probePost(
+                        path: "/luna/ads/reward/receive", body: [:], cookie: cookieWithoutCSRF)
+                }),
+                ("receive 匿名POST", {
+                    try await QishuiClient.shared.probePost(path: "/luna/ads/reward/receive", body: [:])
+                }),
+            ]
+            let hasEntitlement: ([String: Any]) -> Bool = { root in
+                root["play_entitlements"] != nil
+                    || ((root["data"] as? [String: Any])?["play_entitlements"] != nil)
+            }
+            if let root = await Self.firstSuccess(receiveAttempts, accept: hasEntitlement, notes: &notes) {
+                entitlement = Self.parseEntitlement(root)
+            }
+        }
+
+        // 3) 再兜底：金币页任务接口（当前账号通常返回空 section）。
+        //    拿不到页面参数就按常见 scene 逐个试，第一个能解析出任务的采用。
+        if tasks.isEmpty {
+            for scene in Self.pageScenes {
+                do {
+                    var extras: [String: String] = [:]
+                    if !scene.isEmpty { extras["scene"] = scene }
+                    let (root, code) = try await QishuiClient.shared.probeGet(
+                        path: "/luna/treasure/task/page/v2", extras: extras, cookie: cookie)
+                    let parsed = Self.parseTasks(root)
+                    let label = scene.isEmpty ? "(空)" : scene
+                    notes.append("task/page/v2 scene=\(label) HTTP \(code) 解析到 \(parsed.count) 个任务\n\(Self.preview(root))")
+                    if !parsed.isEmpty {
+                        tasks = parsed
+                        break
+                    }
+                } catch {
+                    notes.append("task/page/v2 scene=\(scene) 失败：\(error.localizedDescription)")
+                }
+            }
+            if tasks.isEmpty { notes.append("所有 scene 都没有解析到任务") }
+        }
 
         if entitlement == nil && tasks.isEmpty {
             statusMessage = "汽水没有返回可用于领取的任务，详情见诊断日志"
@@ -275,6 +309,128 @@ final class QishuiRewardService: ObservableObject {
             needRefresh: QishuiFields.bool(data["need_refresh_reward_time"] ?? data["need_refresh"]),
             buckets: buckets
         )
+    }
+
+    /// 在任意深度查找指定 key 的字典（订阅接口的 `play_entitlements` 可能嵌在 `data` 里）。
+    private static func findDictionary(_ key: String, in value: Any, depth: Int = 0) -> [String: Any]? {
+        guard depth < 8 else { return nil }
+        if let dict = value as? [String: Any] {
+            if let found = dict[key] as? [String: Any] { return found }
+            for (childKey, child) in dict where childKey != key {
+                if child is [String: Any] || child is [Any] {
+                    if let found = findDictionary(key, in: child, depth: depth + 1) { return found }
+                }
+            }
+        } else if let list = value as? [Any] {
+            for child in list {
+                if let found = findDictionary(key, in: child, depth: depth + 1) { return found }
+            }
+        }
+        return nil
+    }
+
+    private static func parseEntitlementDeep(_ root: [String: Any]) -> QishuiRewardEntitlement? {
+        guard let data = findDictionary("play_entitlements", in: root) else { return nil }
+        return parseEntitlement(["play_entitlements": data])
+    }
+
+    /// 订阅接口里的每日任务：`daily_reward_tasks` / `original_daily_reward_tasks` /
+    /// `reward_task_guides` 等数组，字段名按 proto 的常见写法容错。
+    private static func parseSubscriptionTasks(_ root: [String: Any]) -> [QishuiRewardTask] {
+        var collected: [String: QishuiRewardTask] = [:]
+
+        func visit(_ value: Any, key: String, depth: Int) {
+            guard depth < 8 else { return }
+            if let list = value as? [Any] {
+                for child in list {
+                    if let dict = child as? [String: Any] {
+                        if let task = makeSubscriptionTask(dict, key: key) {
+                            collected[task.id] = task
+                        } else {
+                            visit(dict, key: key, depth: depth + 1)
+                        }
+                    } else {
+                        visit(child, key: key, depth: depth + 1)
+                    }
+                }
+            } else if let dict = value as? [String: Any] {
+                for (childKey, child) in dict where child is [String: Any] || child is [Any] {
+                    visit(child, key: childKey, depth: depth + 1)
+                }
+            }
+        }
+
+        visit(root, key: "", depth: 0)
+        return collected.values.sorted { lhs, rhs in
+            if lhs.isClaimable != rhs.isClaimable { return lhs.isClaimable }
+            return lhs.sortIndex < rhs.sortIndex
+        }
+    }
+
+    private static func makeSubscriptionTask(_ dict: [String: Any], key: String) -> QishuiRewardTask? {
+        guard key.lowercased().contains("task") || dict["task_type"] != nil || dict["task_id"] != nil else {
+            return nil
+        }
+        guard let rawID = QishuiFields.text(
+            first(dict, "task_type", "task_id", "id", "type")), !rawID.isEmpty else {
+            return nil
+        }
+        let type = taskTypeByID[rawID]
+            ?? QishuiFields.text(dict["type"]).flatMap { $0.isEmpty ? nil : $0 }
+            ?? "task_\(rawID)"
+        let code = QishuiFields.int(first(dict, "status", "task_status", "state"))
+        let status: String
+        let canExecute: Bool
+        if let code = code {
+            status = statusName(code)
+            canExecute = code == 2
+        } else if QishuiFields.bool(first(dict, "finished", "completed", "is_finished")) {
+            status = "completed"
+            canExecute = true
+        } else {
+            status = "created"
+            canExecute = QishuiFields.bool(first(dict, "can_execute", "can_claim"))
+        }
+        let token = QishuiFields.text(first(dict, "token", "task_token")) ?? ""
+        let rewardMs = QishuiFields.int(
+            first(dict, "reward_time_ms", "reward_time", "reward_duration_ms")) ?? 0
+        let rewardMinutes = rewardMs > 0 ? rewardMs / 60000 : 0
+        return QishuiRewardTask(
+            id: "\(type)#\(rawID)",
+            taskID: rawID,
+            type: type,
+            title: localizedText(first(dict, "title", "name", "main_title")) ?? type,
+            subtitle: localizedText(first(dict, "desc", "description", "sub_title")) ?? "",
+            status: status,
+            canExecute: canExecute,
+            token: token,
+            adRit: "",
+            adCID: "",
+            adToken: "",
+            adTaskID: "",
+            rewardName: rewardMinutes > 0 ? "免费听歌时长" : "",
+            rewardAmount: rewardMinutes,
+            completedTimes: QishuiFields.int(first(dict, "completed_times", "finished_times")) ?? 0,
+            totalTimes: QishuiFields.int(first(dict, "total_times", "target_times")) ?? 0,
+            targetDurationMs: QishuiFields.int(first(dict, "target_duration_ms", "target_time_ms")) ?? 0,
+            currentDurationMs: QishuiFields.int(first(dict, "current_duration_ms", "current_time_ms")) ?? 0
+        )
+    }
+
+    /// 取字典里第一个存在的字段（Swift 的 `??` 不能连续链在 `Any?` 上）。
+    private static func first(_ dict: [String: Any], _ keys: String...) -> Any? {
+        for key in keys {
+            if let value = dict[key] { return value }
+        }
+        return nil
+    }
+
+    /// 标题/描述可能是字符串，也可能是 `{plain_text/content/text}` 结构。
+    private static func localizedText(_ value: Any?) -> String? {
+        if let dict = value as? [String: Any] {
+            return QishuiFields.text(first(dict, "plain_text", "content", "text"))
+        }
+        return QishuiFields.text(value)
     }
 
     private static func parseTasks(_ root: [String: Any]) -> [QishuiRewardTask] {
