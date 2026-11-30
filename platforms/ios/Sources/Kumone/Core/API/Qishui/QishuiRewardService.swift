@@ -41,9 +41,8 @@ final class QishuiRewardService: ObservableObject {
 
         var notes: [String] = []
 
-        // 带登录态时这两个接口会被风控拦（1000006 / HTTP 400）。
-        // 依次尝试「普通 → 配 CSRF 头 → 去掉 CSRF Cookie → 匿名 → 签名」，
-        // 把每种结果的 HTTP 码、业务码和原始返回都写进日志。
+        // 带登录态时 receive 会被风控拦（1000006），
+        // 依次尝试「普通 → 配 CSRF 头 → 去掉 CSRF Cookie → 匿名 → 签名」。
         let csrfHeaders: [String: String] = QishuiProtocol.csrfToken(cookie)
             .map { ["X-CSRF-Token": $0] } ?? [:]
         let cookieWithoutCSRF = QishuiProtocol.accountCookie(
@@ -78,48 +77,41 @@ final class QishuiRewardService: ObservableObject {
             entitlement = Self.parseEntitlement(root)
         }
 
-        let viewAttempts: [(String, () async throws -> ([String: Any], Int))] = [
-            ("task/view 普通GET", {
-                try await QishuiClient.shared.probeGet(
-                    path: "/luna/treasure/task/view", cookie: cookie)
-            }),
-            ("task/view 普通GET+CSRF", {
-                try await QishuiClient.shared.probeGet(
-                    path: "/luna/treasure/task/view", cookie: cookie,
-                    extraHeaders: csrfHeaders)
-            }),
-            ("task/view 普通GET 无csrfCookie", {
-                try await QishuiClient.shared.probeGet(
-                    path: "/luna/treasure/task/view", cookie: cookieWithoutCSRF)
-            }),
-            ("entrance/config 普通GET", {
-                try await QishuiClient.shared.probeGet(
-                    path: "/luna/treasure/entrance/config", cookie: cookie)
-            }),
-            ("entrance/config 普通GET+CSRF", {
-                try await QishuiClient.shared.probeGet(
-                    path: "/luna/treasure/entrance/config", cookie: cookie,
-                    extraHeaders: csrfHeaders)
-            }),
-            ("task/view 签名GET", {
-                try await QishuiClient.shared.probeSigned(
-                    method: "GET", path: "/luna/treasure/task/view", cookie: cookie)
-            }),
-        ]
+        // 任务清单走 task/view。服务端缺 task_ids 时会直接 400
+        // （body: binding: expr_path=task_ids, cause=missing required parameter），
+        // 所以逐个场景值试，第一个 status=0 的就采用。
+        notes.append("task_ids 候选：\(Self.taskIDCandidates.joined(separator: "、"))")
+        let viewAttempts: [(String, () async throws -> ([String: Any], Int))] = Self.taskIDCandidates.map { ids in
+            (
+                "task/view GET task_ids=\(ids)",
+                {
+                    try await QishuiClient.shared.probeGet(
+                        path: "/luna/treasure/task/view", extras: ["task_ids": ids],
+                        cookie: cookie)
+                }
+            )
+        }
         if let root = await Self.firstSuccess(viewAttempts, notes: &notes) {
             let parsed = Self.parseTasks(root)
             tasks = parsed
-            if parsed.isEmpty {
-                notes.append("没有解析到任务条目")
+            if parsed.isEmpty { notes.append("没有解析到任务条目") }
+        }
+
+        if tasks.isEmpty {
+            // 入口配置里有「签到领金币」的 schema，这里只把状态记进日志便于对照。
+            do {
+                let (root, code) = try await QishuiClient.shared.probeGet(
+                    path: "/luna/treasure/entrance/config", cookie: cookie)
+                let status = QishuiFields.int(root["status_code"]) ?? -1
+                let hasCoin = (root["main_icon"] as? [String: Any])?["schema"] != nil
+                notes.append("entrance/config HTTP \(code) status=\(status) 有金币入口=\(hasCoin)")
+            } catch {
+                notes.append("entrance/config 失败：\(error.localizedDescription)")
             }
         }
 
         if entitlement == nil && tasks.isEmpty {
-            if notes.contains(where: { $0.contains("HTTP 400") || $0.contains("status=1000006") }) {
-                statusMessage = "汽水只对官方 App 开放任务接口，这里读不到任务"
-            } else {
-                statusMessage = "汽水没有返回福利信息，请查看诊断日志"
-            }
+            statusMessage = "汽水没有返回可用于领取的任务，详情见诊断日志"
         }
         DiagnosticLogStore.shared.append(
             level: .info, category: "汽水福利",
@@ -223,6 +215,9 @@ final class QishuiRewardService: ObservableObject {
     }
 
     // MARK: - 请求
+
+    /// `task/view` 的场景值候选。服务端只校验参数是否存在，具体取值靠逐个试。
+    private static let taskIDCandidates = ["1", "2", "3"]
 
     /// 依次执行候选请求，返回第一个业务码为 0（且满足 `accept`）的返回。
     /// 每种尝试的 HTTP 码、业务码和原始 JSON 都写进 notes，方便回传日志定位。
