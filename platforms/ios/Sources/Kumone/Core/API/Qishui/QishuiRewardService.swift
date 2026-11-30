@@ -77,38 +77,41 @@ final class QishuiRewardService: ObservableObject {
             entitlement = Self.parseEntitlement(root)
         }
 
-        // 任务清单走 task/view。服务端缺 task_ids 时会直接 400
-        // （body: binding: expr_path=task_ids, cause=missing required parameter），
-        // 所以逐个场景值试，第一个 status=0 的就采用。
-        notes.append("task_ids 候选：\(Self.taskIDCandidates.joined(separator: "、"))")
-        let viewAttempts: [(String, () async throws -> ([String: Any], Int))] = Self.taskIDCandidates.map { ids in
-            (
-                "task/view GET task_ids=\(ids)",
-                {
-                    try await QishuiClient.shared.probeGet(
-                        path: "/luna/treasure/task/view", extras: ["task_ids": ids],
-                        cookie: cookie)
-                }
-            )
-        }
-        if let root = await Self.firstSuccess(viewAttempts, notes: &notes) {
-            let parsed = Self.parseTasks(root)
-            tasks = parsed
-            if parsed.isEmpty { notes.append("没有解析到任务条目") }
+        // 任务清单：先取 entrance/config（带登录态），任务定义与 task_ids 通常在这里；
+        // 再拿候选去 task/view（缺 task_ids 会直接 400）逐个试，取第一个能解析出任务的。
+        var configRoot: [String: Any]?
+        do {
+            let (root, code) = try await QishuiClient.shared.probeGet(
+                path: "/luna/treasure/entrance/config", cookie: cookie)
+            let status = QishuiFields.int(root["status_code"]) ?? -1
+            notes.append("entrance/config HTTP \(code) status=\(status)\n\(Self.preview(root))")
+            if status == 0 { configRoot = root }
+        } catch {
+            notes.append("entrance/config 失败：\(error.localizedDescription)")
         }
 
-        if tasks.isEmpty {
-            // 入口配置里有「签到领金币」的 schema，这里只把状态记进日志便于对照。
+        var idCandidates = configRoot.map(Self.taskIDs(in:)) ?? []
+        idCandidates.append(contentsOf: Self.taskIDCandidates)
+        var seenIDs = Set<String>()
+        idCandidates = idCandidates.filter { !$0.isEmpty && seenIDs.insert($0).inserted }
+        notes.append("task_ids 候选：\(idCandidates.joined(separator: "、"))")
+
+        for ids in idCandidates {
             do {
                 let (root, code) = try await QishuiClient.shared.probeGet(
-                    path: "/luna/treasure/entrance/config", cookie: cookie)
+                    path: "/luna/treasure/task/view", extras: ["task_ids": ids], cookie: cookie)
                 let status = QishuiFields.int(root["status_code"]) ?? -1
-                let hasCoin = (root["main_icon"] as? [String: Any])?["schema"] != nil
-                notes.append("entrance/config HTTP \(code) status=\(status) 有金币入口=\(hasCoin)")
+                let parsed = Self.parseTasks(root)
+                notes.append("task/view task_ids=\(ids) HTTP \(code) status=\(status) 解析到 \(parsed.count) 个任务\n\(Self.preview(root))")
+                if status == 0 && !parsed.isEmpty {
+                    tasks = parsed
+                    break
+                }
             } catch {
-                notes.append("entrance/config 失败：\(error.localizedDescription)")
+                notes.append("task/view task_ids=\(ids) 失败：\(error.localizedDescription)")
             }
         }
+        if tasks.isEmpty { notes.append("所有 task_ids 候选都没有解析到任务") }
 
         if entitlement == nil && tasks.isEmpty {
             statusMessage = "汽水没有返回可用于领取的任务，详情见诊断日志"
@@ -218,6 +221,33 @@ final class QishuiRewardService: ObservableObject {
 
     /// `task/view` 的场景值候选。服务端只校验参数是否存在，具体取值靠逐个试。
     private static let taskIDCandidates = ["1", "2", "3"]
+
+    /// 从 entrance/config 里收集任务 id（`task_id` / `task_ids` 字段），供 `task/view` 使用。
+    private static func taskIDs(in root: [String: Any]) -> [String] {
+        var found: [String] = []
+        func visit(_ value: Any, depth: Int) {
+            guard depth < 8 else { return }
+            if let dict = value as? [String: Any] {
+                for (key, child) in dict {
+                    if key.lowercased().contains("task_id") {
+                        if let text = QishuiFields.text(child) {
+                            found.append(text)
+                        } else {
+                            let joined = QishuiFields.array(child)
+                                .compactMap { QishuiFields.text($0) }
+                                .joined(separator: ",")
+                            if !joined.isEmpty { found.append(joined) }
+                        }
+                    }
+                    if child is [String: Any] || child is [Any] { visit(child, depth: depth + 1) }
+                }
+            } else if let list = value as? [Any] {
+                for child in list { visit(child, depth: depth + 1) }
+            }
+        }
+        visit(root, depth: 0)
+        return found
+    }
 
     /// 依次执行候选请求，返回第一个业务码为 0（且满足 `accept`）的返回。
     /// 每种尝试的 HTTP 码、业务码和原始 JSON 都写进 notes，方便回传日志定位。
