@@ -61,6 +61,15 @@ struct SettingsView: View {
     @State private var settingsQuery = ""
     @State private var settingsPage: SettingsCategory?
 
+    /// iPad 走双栏功能栏，没有会随滚动收起的底栏，隐藏对应开关。
+    private var isPad: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
         let _ = markSettings("body 开始")
         ScrollView {
@@ -551,7 +560,9 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Toggle("全局漂浮特效", isOn: $floatingEffects)
-                Toggle("滚动时收起底栏", isOn: $tabBarMinimizes)
+                if !isPad {
+                    Toggle("滚动时收起底栏", isOn: $tabBarMinimizes)
+                }
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
                         Image(systemName: "textformat")

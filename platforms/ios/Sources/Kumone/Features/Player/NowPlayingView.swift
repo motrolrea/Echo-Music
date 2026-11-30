@@ -106,7 +106,7 @@ struct NowPlayingView: View {
             }
             // Pin to the screen width so an intrinsically-wide child can never
             // stretch the ZStack and push the corner overlays off-screen.
-            .frame(width: geo.size.width)
+            .frame(width: geo.size.width, height: geo.size.height)
             .overlay(alignment: .topLeading) {
                 if !embedded, showsClassicChrome(isCompact: isCompact) {
                     Button {
@@ -501,9 +501,9 @@ struct NowPlayingView: View {
     /// 太窄才退回竖向排版；不再直接把手机竖屏版式套在 iPad 上。
     @ViewBuilder
     private func padPaneLayout(size: CGSize) -> some View {
-        if size.width < 540 {
-            compactLayout(size: size)
-        } else {
+        // 横屏（宽大于高）一律走横屏版式；只有竖着且不够宽时才退回竖向排版。
+        // 之前按宽度一刀切，iPad 横屏右栏稍窄就把手机竖屏版式硬套上来。
+        if size.width > size.height || size.width >= 540 {
             switch settings.nowPlayingMode {
             case .classic:
                 regularLayout(size: size)
@@ -518,6 +518,8 @@ struct NowPlayingView: View {
             case .shelf:
                 shelfLandscapeLayout(size: size)
             }
+        } else {
+            compactLayout(size: size)
         }
     }
 
@@ -528,12 +530,46 @@ struct NowPlayingView: View {
         case vinyl
     }
 
+    /// 每种播放器样式在 iPad 双栏里的比例与装饰开关。
+    /// 之前四种样式共用同一套比例，切换后看起来几乎一样。
+    private struct PadSplitConfig {
+        var artworkFraction: CGFloat
+        var artworkCap: CGFloat
+        var artworkMin: CGFloat
+        var showsVolume: Bool
+        var showsMiniLyrics: Bool
+    }
+
+    private func padSplitConfig(style: PadSplitStyle) -> PadSplitConfig {
+        switch style {
+        case .immersive:
+            // 沉浸：封面尽量大，歌词收窄，底部只留主控制。
+            return PadSplitConfig(artworkFraction: 0.52, artworkCap: 430,
+                                  artworkMin: 180, showsVolume: false, showsMiniLyrics: true)
+        case .minimal:
+            // 极简：小封面 + 大字歌词，去掉音量条。
+            return PadSplitConfig(artworkFraction: 0.22, artworkCap: 190,
+                                  artworkMin: 108, showsVolume: false, showsMiniLyrics: false)
+        case .amll:
+            // 歌词优先：封面适中，完整歌词栏。
+            return PadSplitConfig(artworkFraction: 0.26, artworkCap: 240,
+                                  artworkMin: 130, showsVolume: true, showsMiniLyrics: false)
+        case .vinyl:
+            // 黑胶：唱盘比封面略大，保留音量条。
+            return PadSplitConfig(artworkFraction: 0.34, artworkCap: 320,
+                                  artworkMin: 150, showsVolume: true, showsMiniLyrics: false)
+        }
+    }
+
     /// 宽屏两栏：左边封面/唱片 + 右边歌词，底部一整条控制条。
     /// `full` 为 true 时是隐藏功能栏后的全屏版式（更大的封面与留白）。
     private func padSplitLayout(size: CGSize, full: Bool, style: PadSplitStyle) -> some View {
         let horizontalPadding = full ? max(26, size.width * 0.045) : 20
-        let artworkLimit = min(size.width * (full ? 0.36 : 0.40), size.height * 0.52)
-        let artworkSize = max(110, min(full ? 440 : 300, artworkLimit))
+        let config = padSplitConfig(style: style)
+        let artworkLimit = min(size.width * config.artworkFraction,
+                               size.height * (full ? 0.56 : 0.50))
+        let artworkCap = config.artworkCap * (full ? 1.2 : 1)
+        let artworkSize = max(config.artworkMin, min(artworkCap, artworkLimit))
         let columnSpacing: CGFloat = full ? 36 : 22
         let controlsWidth: CGFloat = full ? 560 : 420
 
@@ -545,7 +581,7 @@ struct NowPlayingView: View {
             HStack(alignment: .center, spacing: columnSpacing) {
                 VStack(spacing: 12) {
                     padSplitArtwork(style: style, size: artworkSize)
-                    if style == .immersive {
+                    if style == .immersive || config.showsMiniLyrics {
                         MiniLyricsView {
                             withAnimation(ImmersiveArtworkTransition.animation) {
                                 showLyricsOnMobile = true
@@ -565,8 +601,10 @@ struct NowPlayingView: View {
             VStack(spacing: full ? 12 : 8) {
                 NowPlayingScrubber(onShowQuality: { activeSheet = .quality })
                 CompactTransportControls()
-                CompactVolumeControl()
-                    .frame(maxWidth: controlsWidth)
+                if config.showsVolume {
+                    CompactVolumeControl()
+                        .frame(maxWidth: controlsWidth)
+                }
             }
             .padding(.horizontal, horizontalPadding + 4)
             .padding(.bottom, full ? 20 : 8)
@@ -769,10 +807,15 @@ struct NowPlayingView: View {
 
     private func shelfLandscapeLayout(size: CGSize) -> some View {
         let vocal = settings.vocalSeparationEnabled
+        // 先把顶部标题和底部控制条的高度固定下来，中间的唱片架只吃剩下的空间。
+        // 之前唱片架没有高度上限，场景撑高后底部进度条/播放键会被挤出可视区。
+        let headerHeight: CGFloat = 44
+        let controlsHeight: CGFloat = vocal ? 148 : 104
+        let shelfHeight = max(140, size.height - headerHeight - controlsHeight - 34)
         return VStack(spacing: 4) {
             // 顶部歌名/歌手整体往下挪一点，离屏幕边缘更舒服。
             shelfTrackHeader
-                .frame(height: 44)
+                .frame(height: headerHeight)
                 .padding(.top, 10)
 
             RecordShelfView(
@@ -782,7 +825,10 @@ struct NowPlayingView: View {
                 wide: UIDevice.current.userInterfaceIdiom == .pad && fillsWindow,
                 onSelect: player.playQueueIndex
             )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .id(fillsWindow)
+            .frame(maxWidth: .infinity)
+            .frame(height: shelfHeight)
+            .clipped()
 
             VStack(spacing: 10) {
                 NowPlayingScrubber(onShowQuality: nil)
@@ -808,11 +854,14 @@ struct NowPlayingView: View {
                 }
                 .padding(.horizontal, 24)
             }
+            .frame(height: controlsHeight, alignment: .top)
             .padding(.top, 8)
             .padding(.bottom, 2)
         }
         .padding(.horizontal, 18)
         .padding(.top, 6)
+        .frame(width: size.width, height: size.height, alignment: .top)
+        .clipped()
     }
 
     private var shelfTransportControls: some View {
@@ -875,6 +924,7 @@ struct NowPlayingView: View {
                 wide: UIDevice.current.userInterfaceIdiom == .pad && fillsWindow,
                 onSelect: player.playQueueIndex
             )
+            .id(fillsWindow)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.bottom, 10)
             NowPlayingScrubber(onShowQuality: { activeSheet = .quality })
