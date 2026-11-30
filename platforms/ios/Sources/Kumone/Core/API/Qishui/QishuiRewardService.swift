@@ -61,7 +61,15 @@ final class QishuiRewardService: ObservableObject {
                 let (root, code) = try await operation()
                 let status = QishuiFields.int(root["status_code"]) ?? -1
                 notes.append("\(label) HTTP \(code) status=\(status)\n\(Self.preview(root))")
-                if status == 0 {
+                // 订阅接口是 proto JSON，成功时没有 status_code，只能看 subs_info。
+                let ok = status == 0 || (code == 200 && root["subs_info"] != nil)
+                if ok {
+                    if let subs = root["subs_info"] as? [String: Any] {
+                        let stage = QishuiFields.text(subs["vip_stage"]) ?? "-"
+                        let isVIP = QishuiFields.bool(subs["is_vip"])
+                        let paid = QishuiFields.bool(subs["is_paying_user"])
+                        notes.append("账号权益：vip_stage=\(stage) is_vip=\(isVIP) is_paying=\(paid)")
+                    }
                     if entitlement == nil, let parsed = Self.parseEntitlementDeep(root) {
                         entitlement = parsed
                     }
@@ -133,8 +141,12 @@ final class QishuiRewardService: ObservableObject {
             if tasks.isEmpty { notes.append("所有 scene 都没有解析到任务") }
         }
 
-        if entitlement == nil && tasks.isEmpty {
-            statusMessage = "汽水没有返回可用于领取的任务，详情见诊断日志"
+        if tasks.isEmpty {
+            if let entitlement = entitlement, entitlement.remainingMilliseconds == 0 {
+                statusMessage = "当前账号没有可领取任务，免费时长已用完或未开放"
+            } else if entitlement == nil {
+                statusMessage = "汽水没有返回任务与免费时长，详情见诊断日志"
+            }
         }
         DiagnosticLogStore.shared.append(
             level: .info, category: "汽水福利",

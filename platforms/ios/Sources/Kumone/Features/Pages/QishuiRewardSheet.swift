@@ -121,7 +121,7 @@ struct QishuiRewardSheet: View {
             Text("今日任务")
                 .font(.headline)
             if service.tasks.isEmpty {
-                Text(service.isLoading ? "正在读取…" : "没有读取到任务。汽水的任务接口需要场景参数，已逐个尝试常见场景值；如果仍然为空，下拉刷新再试，或把「设置 → 诊断日志」里「汽水福利」的原始返回发来对照。")
+                Text(service.isLoading ? "正在读取…" : "没有读取到任务。汽水的任务与免费时长由账号权益决定，当前账号返回为空，说明暂时没有可领取任务。可先在汽水 App 用同一账号确认是否显示任务；如果那边有、这里没有，把「设置 → 诊断日志」里「汽水福利」的原始返回发来对照。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 12)
