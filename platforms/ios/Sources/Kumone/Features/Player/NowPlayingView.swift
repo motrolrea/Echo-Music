@@ -807,17 +807,11 @@ struct NowPlayingView: View {
 
     private func shelfLandscapeLayout(size: CGSize) -> some View {
         let vocal = settings.vocalSeparationEnabled
-        // 先把顶部标题和底部控制条的高度固定下来，中间的唱片架只吃剩下的空间。
-        // 之前唱片架没有高度上限，场景撑高后底部进度条/播放键会被挤出可视区。
-        let headerHeight: CGFloat = 44
-        let controlsHeight: CGFloat = vocal ? 148 : 104
-        let shelfHeight = max(140, size.height - headerHeight - controlsHeight - 34)
-        return VStack(spacing: 4) {
-            // 顶部歌名/歌手整体往下挪一点，离屏幕边缘更舒服。
-            shelfTrackHeader
-                .frame(height: headerHeight)
-                .padding(.top, 10)
-
+        // 与网页 three.js 版一致：唱片占据上半屏，歌名/歌手/歌词放在唱片下方，
+        // 再下面是进度条与控制条。之前标题在顶上、下面没有歌词，和网页差别很大。
+        let metaHeight: CGFloat = 96
+        let controlsHeight: CGFloat = vocal ? 150 : 102
+        return VStack(spacing: 6) {
             RecordShelfView(
                 tracks: player.activeQueue,
                 currentIndex: player.currentIndex,
@@ -826,9 +820,14 @@ struct NowPlayingView: View {
                 onSelect: player.playQueueIndex
             )
             .id(fillsWindow)
-            .frame(maxWidth: .infinity)
-            .frame(height: shelfHeight)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
+
+            VStack(spacing: 2) {
+                shelfTrackHeader
+                shelfLyricsPreview
+            }
+            .frame(height: metaHeight, alignment: .top)
 
             VStack(spacing: 10) {
                 NowPlayingScrubber(onShowQuality: nil)
@@ -855,13 +854,45 @@ struct NowPlayingView: View {
                 .padding(.horizontal, 24)
             }
             .frame(height: controlsHeight, alignment: .top)
-            .padding(.top, 8)
-            .padding(.bottom, 2)
         }
         .padding(.horizontal, 18)
-        .padding(.top, 6)
+        .padding(.top, 8)
+        .padding(.bottom, 6)
         .frame(width: size.width, height: size.height, alignment: .top)
         .clipped()
+    }
+
+    /// 唱片架下方的歌词预览：上一句 / 当前句 / 下一句，和网页版一致。
+    private var shelfLyricsPreview: some View {
+        let lines = player.lyrics?.lines ?? []
+        let active = lyricsCursor.activeIndex
+        return VStack(spacing: 4) {
+            if lines.isEmpty {
+                Text(player.lyrics == nil ? "歌词加载中" : "暂无歌词")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+            } else {
+                ForEach(-1...1, id: \.self) { offset in
+                    let index = active + offset
+                    if lines.indices.contains(index) {
+                        Text(lines[index].text)
+                            .font(.system(size: offset == 0 ? 17 : 13,
+                                          weight: offset == 0 ? .semibold : .regular))
+                            .foregroundStyle(offset == 0 ? Color.primary : Color.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity)
+                    } else {
+                        Text(" ")
+                            .font(.system(size: offset == 0 ? 17 : 13))
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 40)
+        .animation(.easeInOut(duration: 0.25), value: active)
     }
 
     private var shelfTransportControls: some View {
