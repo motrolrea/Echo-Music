@@ -77,41 +77,27 @@ final class QishuiRewardService: ObservableObject {
             entitlement = Self.parseEntitlement(root)
         }
 
-        // 任务清单：先取 entrance/config（带登录态），任务定义与 task_ids 通常在这里；
-        // 再拿候选去 task/view（缺 task_ids 会直接 400）逐个试，取第一个能解析出任务的。
-        var configRoot: [String: Any]?
-        do {
-            let (root, code) = try await QishuiClient.shared.probeGet(
-                path: "/luna/treasure/entrance/config", cookie: cookie)
-            let status = QishuiFields.int(root["status_code"]) ?? -1
-            notes.append("entrance/config HTTP \(code) status=\(status)\n\(Self.preview(root))")
-            if status == 0 { configRoot = root }
-        } catch {
-            notes.append("entrance/config 失败：\(error.localizedDescription)")
-        }
-
-        var idCandidates = configRoot.map(Self.taskIDs(in:)) ?? []
-        idCandidates.append(contentsOf: Self.taskIDCandidates)
-        var seenIDs = Set<String>()
-        idCandidates = idCandidates.filter { !$0.isEmpty && seenIDs.insert($0).inserted }
-        notes.append("task_ids 候选：\(idCandidates.joined(separator: "、"))")
-
-        for ids in idCandidates {
+        // 任务清单：汽水的金币/福利页 Lynx 模板走的是
+        // GET /luna/treasure/task/page/v2?scene=...（scene 由页面传入）。
+        // 拿不到页面参数就按常见 scene 逐个试，第一个能解析出任务的采用。
+        for scene in Self.pageScenes {
             do {
+                var extras: [String: String] = [:]
+                if !scene.isEmpty { extras["scene"] = scene }
                 let (root, code) = try await QishuiClient.shared.probeGet(
-                    path: "/luna/treasure/task/view", extras: ["task_ids": ids], cookie: cookie)
-                let status = QishuiFields.int(root["status_code"]) ?? -1
+                    path: "/luna/treasure/task/page/v2", extras: extras, cookie: cookie)
                 let parsed = Self.parseTasks(root)
-                notes.append("task/view task_ids=\(ids) HTTP \(code) status=\(status) 解析到 \(parsed.count) 个任务\n\(Self.preview(root))")
-                if status == 0 && !parsed.isEmpty {
+                let label = scene.isEmpty ? "(空)" : scene
+                notes.append("task/page/v2 scene=\(label) HTTP \(code) 解析到 \(parsed.count) 个任务\n\(Self.preview(root))")
+                if !parsed.isEmpty {
                     tasks = parsed
                     break
                 }
             } catch {
-                notes.append("task/view task_ids=\(ids) 失败：\(error.localizedDescription)")
+                notes.append("task/page/v2 scene=\(scene) 失败：\(error.localizedDescription)")
             }
         }
-        if tasks.isEmpty { notes.append("所有 task_ids 候选都没有解析到任务") }
+        if tasks.isEmpty { notes.append("所有 scene 都没有解析到任务") }
 
         if entitlement == nil && tasks.isEmpty {
             statusMessage = "汽水没有返回可用于领取的任务，详情见诊断日志"
@@ -128,18 +114,14 @@ final class QishuiRewardService: ObservableObject {
     func claim(_ task: QishuiRewardTask) async -> String {
         guard let cookie, !cookie.isEmpty else { return "请先登录汽水音乐" }
         let path = "/luna/treasure/task/\(task.actionPath)/do_action"
-        let commonArgs: [String: Any] = [
-            "rit": task.adRit,
-            "cid": task.adCID,
-            "token": task.adToken.isEmpty ? task.token : task.adToken,
-            "task_id": task.taskID.isEmpty ? task.adTaskID : task.taskID,
-        ]
-        // 服务端字段结构还在摸索：先带上 do_action_path，失败再退化，
-        // 最后再用签名请求试一次。
+        // 金币页模板的领取体：common_args 只带 token 与 unique_id（毫秒时间戳），外加 scene。
+        let uniqueID = String(Int(Date().timeIntervalSince1970 * 1000))
+        let commonArgs: [String: Any] = ["token": task.token, "unique_id": uniqueID]
         let attempts: [(String, [String: Any], Bool)] = [
-            ("普通带路径", ["common_args": commonArgs, "do_action_path": task.actionPath], false),
-            ("普通仅参数", ["common_args": commonArgs], false),
-            ("签名带路径", ["common_args": commonArgs, "do_action_path": task.actionPath], true),
+            ("模板体", ["common_args": commonArgs, "scene": "treasure"], false),
+            ("带 task_id", ["common_args": commonArgs.merging(["task_id": task.taskID]) { $1 },
+                            "scene": "treasure"], false),
+            ("签名体", ["common_args": commonArgs, "scene": "treasure"], true),
         ]
         var notes = ["任务：\(task.type) · \(task.title)", "路径：\(path)"]
         let csrfHeaders: [String: String] = QishuiProtocol.csrfToken(cookie)
@@ -172,6 +154,9 @@ final class QishuiRewardService: ObservableObject {
                 }
                 if status == 1000003 {
                     return "汽水登录已失效，请重新登录"
+                }
+                if status == 1000043 {
+                    return "触发汽水风控，请稍后再试"
                 }
             } catch {
                 notes.append("尝试\(index + 1) 失败：\(error.localizedDescription)")
@@ -219,34 +204,34 @@ final class QishuiRewardService: ObservableObject {
 
     // MARK: - 请求
 
-    /// `task/view` 的场景值候选。服务端只校验参数是否存在，具体取值靠逐个试。
-    private static let taskIDCandidates = ["1", "2", "3"]
+    /// `task/page/v2` 的 scene 候选（页面参数拿不到时逐个试）。
+    private static let pageScenes = ["", "coin_task_list", "coin_task_page", "top_listen_free", "1", "2", "3"]
 
-    /// 从 entrance/config 里收集任务 id（`task_id` / `task_ids` 字段），供 `task/view` 使用。
-    private static func taskIDs(in root: [String: Any]) -> [String] {
-        var found: [String] = []
-        func visit(_ value: Any, depth: Int) {
-            guard depth < 8 else { return }
-            if let dict = value as? [String: Any] {
-                for (key, child) in dict {
-                    if key.lowercased().contains("task_id") {
-                        if let text = QishuiFields.text(child) {
-                            found.append(text)
-                        } else {
-                            let joined = QishuiFields.array(child)
-                                .compactMap { QishuiFields.text($0) }
-                                .joined(separator: ",")
-                            if !joined.isEmpty { found.append(joined) }
-                        }
-                    }
-                    if child is [String: Any] || child is [Any] { visit(child, depth: depth + 1) }
-                }
-            } else if let list = value as? [Any] {
-                for child in list { visit(child, depth: depth + 1) }
-            }
+    /// 任务类型 id → 领取接口路径段。取自金币页模板里的映射表。
+    private static let taskTypeByID: [String: String] = [
+        "600572": "watch_ad_coin",
+        "600585": "sign_in",
+        "600607": "box",
+        "600662": "flip_card",
+        "600691": "flip_card_ad",
+        "600776": "withdraw",
+        "601013": "browse_mall_task",
+        "601039": "listen_music",
+        "601832": "listen_music",
+        "601572": "listen_video",
+        "602048": "watch_video",
+    ]
+
+    /// 任务状态码 → 名称（模板里的枚举：0 空 / 1 可创建 / 2 完成待领 / 3 已领 / 4 可创建 / 5 冷却）。
+    private static func statusName(_ code: Int) -> String {
+        switch code {
+        case 1: return "created"
+        case 2: return "completed"
+        case 3: return "rewarded"
+        case 4: return "canCreate"
+        case 5: return "cooldown"
+        default: return "empty"
         }
-        visit(root, depth: 0)
-        return found
     }
 
     /// 依次执行候选请求，返回第一个业务码为 0（且满足 `accept`）的返回。
@@ -317,6 +302,40 @@ final class QishuiRewardService: ObservableObject {
     }
 
     private static func makeTask(_ dict: [String: Any]) -> QishuiRewardTask? {
+        // task/page/v2 的条目：id 是任务类型（如 601039=听歌），token 是本次任务凭证，
+        // status 是数字枚举。先按这个结构解析。
+        if let rawID = QishuiFields.text(dict["id"]),
+           let token = QishuiFields.text(dict["token"]), !token.isEmpty,
+           let code = QishuiFields.int(dict["status"]) {
+            let type = taskTypeByID[rawID] ?? "task_\(rawID)"
+            let view = dict["view"] as? [String: Any] ?? [:]
+            let titleDict = dict["title"] as? [String: Any]
+            let rewards = QishuiFields.objects(dict["rewards"])
+            let reward = rewards.first ?? [:]
+            let progress = dict["progress"] as? [String: Any] ?? [:]
+            return QishuiRewardTask(
+                id: "\(type)#\(rawID)",
+                taskID: rawID,
+                type: type,
+                title: QishuiFields.text(dict["title"])
+                    ?? QishuiFields.text(titleDict?["plain_text"] ?? titleDict?["content"] ?? titleDict?["text"])
+                    ?? QishuiFields.text(view["title"] ?? view["main_title"]) ?? type,
+                subtitle: QishuiFields.text(dict["desc"] ?? view["subtitle"] ?? view["sub_title"]) ?? "",
+                status: statusName(code),
+                canExecute: code == 2,
+                token: token,
+                adRit: "",
+                adCID: "",
+                adToken: "",
+                adTaskID: "",
+                rewardName: QishuiFields.text(reward["reward_name"] ?? reward["name"]) ?? "",
+                rewardAmount: QishuiFields.int(reward["reward_amount"] ?? reward["amount"]) ?? 0,
+                completedTimes: QishuiFields.int(dict["completed_times"] ?? progress["completed_times"]) ?? 0,
+                totalTimes: QishuiFields.int(dict["total_times"] ?? progress["total_times"]) ?? 0,
+                targetDurationMs: QishuiFields.int(dict["target_duration_ms"] ?? progress["target_duration_ms"]) ?? 0,
+                currentDurationMs: QishuiFields.int(dict["current_duration_ms"] ?? progress["current_duration_ms"]) ?? 0
+            )
+        }
         guard let type = QishuiFields.text(dict["type"]),
               dict["status"] != nil || dict["can_execute"] != nil else { return nil }
         let view = dict["view"] as? [String: Any] ?? [:]
@@ -411,6 +430,7 @@ struct QishuiRewardTask: Identifiable {
         switch type {
         case "sign_in": return "每日签到"
         case "listen_music": return "听歌任务"
+        case "listen_video": return "听视频"
         case "watch_video": return "看视频"
         case "browse_mall_task", "browse_mall": return "逛商城"
         case "flip_card": return "翻卡"
@@ -427,8 +447,10 @@ struct QishuiRewardTask: Identifiable {
         case "browse_mall_task", "browse_mall": return "browse_mall"
         case "flip_card": return "flip_card"
         case "guide": return "guide"
-        case "sign_in", "listen_music", "box": return "fallback"
-        default: return "reward_ads"
+        case "sign_in": return "sign_in"
+        case "listen_music", "listen_video", "watch_video", "box": return type
+        // 模板里未知任务默认走听歌领取。
+        default: return "listen_music"
         }
     }
 
