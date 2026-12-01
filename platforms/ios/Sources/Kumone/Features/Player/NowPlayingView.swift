@@ -58,6 +58,11 @@ struct NowPlayingView: View {
     #endif
     #if os(iOS)
     @State private var showQueueOnMobile = false
+    /// 唱片架当前聚焦（滑动选中）的曲目下标：只换标题/歌词，不播放。
+    @State private var shelfFocus: Int?
+    /// 聚焦到非当前播放曲目时，单独取一份歌词做预览。
+    @State private var shelfFocusLyrics: [Int: [String]] = [:]
+    @State private var shelfFocusLoading: Set<Int> = []
     #endif
 
     var body: some View {
@@ -537,7 +542,6 @@ struct NowPlayingView: View {
         var artworkCap: CGFloat
         var artworkMin: CGFloat
         var showsVolume: Bool
-        var showsMiniLyrics: Bool
     }
 
     private func padSplitConfig(style: PadSplitStyle) -> PadSplitConfig {
@@ -545,19 +549,19 @@ struct NowPlayingView: View {
         case .immersive:
             // 沉浸：封面尽量大，歌词收窄，底部只留主控制。
             return PadSplitConfig(artworkFraction: 0.52, artworkCap: 430,
-                                  artworkMin: 180, showsVolume: false, showsMiniLyrics: true)
+                                  artworkMin: 180, showsVolume: false)
         case .minimal:
             // 极简：小封面 + 大字歌词，去掉音量条。
             return PadSplitConfig(artworkFraction: 0.22, artworkCap: 190,
-                                  artworkMin: 108, showsVolume: false, showsMiniLyrics: false)
+                                  artworkMin: 108, showsVolume: false)
         case .amll:
             // 歌词优先：封面适中，完整歌词栏。
             return PadSplitConfig(artworkFraction: 0.26, artworkCap: 240,
-                                  artworkMin: 130, showsVolume: true, showsMiniLyrics: false)
+                                  artworkMin: 130, showsVolume: true)
         case .vinyl:
             // 黑胶：唱盘比封面略大，保留音量条。
             return PadSplitConfig(artworkFraction: 0.34, artworkCap: 320,
-                                  artworkMin: 150, showsVolume: true, showsMiniLyrics: false)
+                                  artworkMin: 150, showsVolume: true)
         }
     }
 
@@ -576,19 +580,14 @@ struct NowPlayingView: View {
         return VStack(spacing: full ? 16 : 10) {
             compactTrackMetaView
                 .padding(.top, compactTitleTopPadding)
-                .padding(.horizontal, horizontalPadding)
+                // 全屏时左上角是关闭/展开按钮、右上角是更多菜单，标题左右都要让开，
+                // 否则会压在按钮上。
+                .padding(.leading, full ? 72 : horizontalPadding)
+                .padding(.trailing, full ? 64 : horizontalPadding)
 
             HStack(alignment: .center, spacing: columnSpacing) {
                 VStack(spacing: 12) {
                     padSplitArtwork(style: style, size: artworkSize)
-                    if style == .immersive || config.showsMiniLyrics {
-                        MiniLyricsView {
-                            withAnimation(ImmersiveArtworkTransition.animation) {
-                                showLyricsOnMobile = true
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: 72)
-                    }
                 }
                 .frame(maxWidth: .infinity)
 
@@ -772,6 +771,7 @@ struct NowPlayingView: View {
             // player modes and remove the redundant small mode label.
             compactTrackMetaView
                 .padding(.top, compactTitleTopPadding)
+                .padding(.leading, topChromeLeadingInset)
                 .padding(.trailing, 56)
 
             lyricsColumn
@@ -789,45 +789,79 @@ struct NowPlayingView: View {
     }
 
     #if os(iOS)
-    /// 唱片架沿用居中的歌名/歌手，左右留出关闭和更多按钮的空间，
-    /// VIP 标识在中央标题行内，不再压住角上的按钮。
+    /// 唱片架聚焦的曲目：滑到哪张就显示哪首，但不自动播放。
+    private var shelfFocusTrack: Track? {
+        let queue = player.activeQueue
+        guard !queue.isEmpty else { return player.currentTrack }
+        let index = min(max(shelfFocus ?? player.currentIndex, 0), queue.count - 1)
+        return queue[index]
+    }
+
+    private var shelfIsPad: Bool {
+        #if os(iOS)
+        return UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        return false
+        #endif
+    }
+
+    /// iPad 全屏（功能栏收起）时左上角浮着展开按钮，标题要往右让开。
+    private var topChromeLeadingInset: CGFloat {
+        #if os(iOS)
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return 0 }
+        return (embedded && !fillsWindow) ? 0 : 72
+        #else
+        return 0
+        #endif
+    }
+
+    /// 唱片架顶部：歌名/歌手跟随聚焦的唱片（不触发播放）。
     private var shelfTrackHeader: some View {
-        VStack(spacing: 3) {
+        let track = shelfFocusTrack
+        return VStack(spacing: 3) {
             PlayerTitleRow(
-                name: player.currentTrack?.name ?? "",
-                vipLevel: player.currentTrack?.vipLevel ?? 0,
-                titleSize: 20,
+                name: track?.name ?? "",
+                vipLevel: track?.vipLevel ?? 0,
+                titleSize: shelfIsPad ? 22 : 20,
                 centered: true
             )
-            PlayerArtistLink(font: .system(size: 13.5), opacity: 0.65, centered: true)
+            PlayerArtistLink(font: .system(size: shelfIsPad ? 15 : 13.5),
+                             opacity: 0.65, track: track, centered: true)
         }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, 92)
     }
 
     private func shelfLandscapeLayout(size: CGSize) -> some View {
         let vocal = settings.vocalSeparationEnabled
-        // 与网页 three.js 版一致：唱片占据上半屏，歌名/歌手/歌词放在唱片下方，
-        // 再下面是进度条与控制条。之前标题在顶上、下面没有歌词，和网页差别很大。
-        let metaHeight: CGFloat = 96
+        // 与网页 three.js 版一致：顶部歌名/歌手，中间 3D 唱片架，
+        // 唱片架下面是歌词，再往下才是进度条与控制条。
         let controlsHeight: CGFloat = vocal ? 150 : 102
-        return VStack(spacing: 6) {
+        let lyricsHeight: CGFloat = shelfIsPad ? 108 : 88
+        // 全屏时左上角有展开/关闭按钮，标题左右都要避开。
+        let headerInset: CGFloat = (embedded && !fillsWindow) ? 28 : 78
+        return VStack(spacing: 2) {
+            shelfTrackHeader
+                .padding(.horizontal, headerInset)
+                .padding(.top, 6)
+
             RecordShelfView(
                 tracks: player.activeQueue,
                 currentIndex: player.currentIndex,
                 currentArtwork: artworkImage,
                 wide: UIDevice.current.userInterfaceIdiom == .pad && fillsWindow,
-                onSelect: player.playQueueIndex
+                onSelect: player.playQueueIndex,
+                onFocus: { index in
+                    if shelfFocus != index { shelfFocus = index }
+                }
             )
             .id(fillsWindow)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
 
-            VStack(spacing: 2) {
-                shelfTrackHeader
-                shelfLyricsPreview
-            }
-            .frame(height: metaHeight, alignment: .top)
+            shelfLyricsPreview
+                .frame(height: lyricsHeight, alignment: .top)
+                // 歌词贴着唱片架，离下面的进度条留出呼吸空间。
+                .padding(.bottom, 16)
 
             VStack(spacing: 10) {
                 NowPlayingScrubber(onShowQuality: nil)
@@ -860,24 +894,57 @@ struct NowPlayingView: View {
         .padding(.bottom, 6)
         .frame(width: size.width, height: size.height, alignment: .top)
         .clipped()
+        .task(id: shelfFocusTrack?.id) {
+            await loadShelfFocusLyrics()
+        }
     }
 
-    /// 唱片架下方的歌词预览：上一句 / 当前句 / 下一句，和网页版一致。
+    /// 聚焦到非当前播放曲目时，单独拉一份歌词做预览（只展示，不播放）。
+    private func loadShelfFocusLyrics() async {
+        guard let track = shelfFocusTrack,
+              track.id != player.currentTrack?.id,
+              shelfFocusLyrics[track.id] == nil,
+              !shelfFocusLoading.contains(track.id) else { return }
+        shelfFocusLoading.insert(track.id)
+        defer { shelfFocusLoading.remove(track.id) }
+        guard let native = try? await LXCatalogService.nativeLyrics(for: track) else {
+            shelfFocusLyrics[track.id] = []
+            return
+        }
+        let parsed = LyricsParser.parseLX(lyric: native.lyric,
+                                          tlyric: native.tlyric,
+                                          rlyric: native.rlyric,
+                                          lxlyric: native.lxlyric)
+        shelfFocusLyrics[track.id] = parsed.lines
+            .map { $0.text.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// 唱片架下方的歌词预览：上一句 / 当前句 / 下一句，跟随聚焦的唱片。
     private var shelfLyricsPreview: some View {
-        let lines = player.lyrics?.lines ?? []
-        let active = lyricsCursor.activeIndex ?? 0
+        let focusTrack = shelfFocusTrack
+        let isCurrent = focusTrack?.id == player.currentTrack?.id
+        let lines: [String] = {
+            if isCurrent { return (player.lyrics?.lines ?? []).map(\.text) }
+            guard let focusTrack else { return [] }
+            return shelfFocusLyrics[focusTrack.id] ?? []
+        }()
+        let active = isCurrent ? (lyricsCursor.activeIndex ?? 0) : 0
+        let loading = !isCurrent && (focusTrack.map { shelfFocusLyrics[$0.id] == nil } ?? false)
+        let bigSize: CGFloat = shelfIsPad ? 20 : 17
+        let smallSize: CGFloat = shelfIsPad ? 15 : 13
         return VStack(spacing: 4) {
             if lines.isEmpty {
-                Text(player.lyrics == nil ? "歌词加载中" : "暂无歌词")
-                    .font(.system(size: 13))
+                Text(loading ? "歌词加载中" : "暂无歌词")
+                    .font(.system(size: smallSize))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
             } else {
                 ForEach(-1...1, id: \.self) { offset in
                     let index = active + offset
                     if lines.indices.contains(index) {
-                        Text(lines[index].text)
-                            .font(.system(size: offset == 0 ? 17 : 13,
+                        Text(lines[index])
+                            .font(.system(size: offset == 0 ? bigSize : smallSize,
                                           weight: offset == 0 ? .semibold : .regular))
                             .foregroundStyle(offset == 0 ? Color.primary : Color.secondary)
                             .lineLimit(1)
@@ -885,7 +952,7 @@ struct NowPlayingView: View {
                             .frame(maxWidth: .infinity)
                     } else {
                         Text(" ")
-                            .font(.system(size: offset == 0 ? 17 : 13))
+                            .font(.system(size: offset == 0 ? bigSize : smallSize))
                             .frame(maxWidth: .infinity)
                     }
                 }
@@ -948,12 +1015,16 @@ struct NowPlayingView: View {
         VStack(spacing: 10) {
             shelfTrackHeader
                 .padding(.top, compactTitleTopPadding)
+                .padding(.leading, topChromeLeadingInset)
             RecordShelfView(
                 tracks: player.activeQueue,
                 currentIndex: player.currentIndex,
                 currentArtwork: artworkImage,
                 wide: UIDevice.current.userInterfaceIdiom == .pad && fillsWindow,
-                onSelect: player.playQueueIndex
+                onSelect: player.playQueueIndex,
+                onFocus: { index in
+                    if shelfFocus != index { shelfFocus = index }
+                }
             )
             .id(fillsWindow)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -972,6 +1043,7 @@ struct NowPlayingView: View {
         return VStack(spacing: 16) {
             compactTrackMetaView
                 .padding(.top, compactTitleTopPadding)
+                .padding(.leading, topChromeLeadingInset)
                 .padding(.trailing, 56)
             if showLyricsOnMobile {
                 // The full lyric page of the record player: a small record on the left returns to the turntable.
@@ -1210,6 +1282,7 @@ struct NowPlayingView: View {
             // changes look like a different player page.
             compactTrackMetaView
                 .padding(.top, compactTitleTopPadding)
+                .padding(.leading, topChromeLeadingInset)
                 .padding(.trailing, 40)
 
             ZStack(alignment: .top) {
@@ -4292,10 +4365,12 @@ struct PlayerArtistLink: View {
     @EnvironmentObject private var player: PlayerService
     let font: Font
     let opacity: Double
+    /// 指定歌手行对应的曲目；不传时用当前播放曲目。
+    var track: Track? = nil
     var centered = false
 
     var body: some View {
-        if let track = player.currentTrack, !track.artists.isEmpty {
+        if let track = track ?? player.currentTrack, !track.artists.isEmpty {
             let label = PlayerMarqueeText(
                 track.artistNames,
                 font: font,

@@ -208,7 +208,7 @@ public struct IOSMainWindow: View {
     }
 
     private var padSplitRoot: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: padSidebarCollapsed ? 0 : 10) {
             if !padSidebarCollapsed {
                 padSidebar
                     .frame(width: 248)
@@ -217,9 +217,12 @@ public struct IOSMainWindow: View {
 
             padContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(PadSidebarPalette.panel,
-                            in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                // 收起功能栏后不再套圆角卡片，播放页真正铺满整窗。
+                .background(padSidebarCollapsed ? Color.clear : PadSidebarPalette.panel,
+                            in: RoundedRectangle(cornerRadius: padSidebarCollapsed ? 0 : 22,
+                                                 style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: padSidebarCollapsed ? 0 : 22,
+                                            style: .continuous))
                 .overlay(alignment: .topLeading) {
                     // 功能栏收起后播放页占满整窗，左上角留一个按钮把功能栏叫回来。
                     if padSidebarCollapsed {
@@ -229,7 +232,7 @@ public struct IOSMainWindow: View {
                     }
                 }
         }
-        .padding(10)
+        .padding(padSidebarCollapsed ? 0 : 10)
         .background(PadSidebarPalette.window.ignoresSafeArea())
         // iPad 不盖全屏播放页：任何「打开正在播放」都回到右侧常驻唱片架。
         .onChange(of: player.showNowPlaying) { show in
@@ -322,11 +325,6 @@ public struct IOSMainWindow: View {
             // 中间功能项与歌单可能超出屏幕高度，允许单独滚动。
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
-                    padNavItem(title: "唱片架", icon: "square.stack.3d.up",
-                               active: padShelfActive) {
-                        padShelfActive = true
-                    }
-
                     ForEach(barItems) { item in
                         padNavItem(title: item.title, icon: item.icon,
                                    active: !padShelfActive && selectedTab == item.tab) {
@@ -407,8 +405,12 @@ public struct IOSMainWindow: View {
     private func openPlaylist(_ id: Int) {
         padShelfActive = false
         selectedTab = .playlists
+        // 切 tab 的同一帧里 NavigationStack 还在重建，立刻 append 会被吞掉，
+        // 等下一帧栈就位后再推入歌单页，点击才能马上切过去。
         playlistsPath = NavigationPath()
-        playlistsPath.append(Destination.playlist(id))
+        DispatchQueue.main.async {
+            playlistsPath.append(Destination.playlist(id))
+        }
     }
 
     private var padSidebarToggle: some View {
@@ -421,8 +423,9 @@ public struct IOSMainWindow: View {
             Image(systemName: "chevron.left")
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(PadSidebarPalette.primaryText.opacity(0.62))
-                .frame(width: 28, height: 28)
+                .frame(width: 32, height: 32)
                 .background(PadSidebarPalette.circle, in: Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("隐藏功能栏")

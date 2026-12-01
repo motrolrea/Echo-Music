@@ -273,26 +273,17 @@ private enum PlaylistImportService {
         let candidates = extractURLs(from: value)
         if !candidates.isEmpty {
             var lastError: Error?
-            var foundSupportedLink = false
             for url in candidates {
-                var reference = playlistReference(from: url)
-                if reference == nil {
-                    reference = try? await resolvedPlaylistReference(from: url)
-                }
-                guard reference != nil else {
-                    continue
-                }
-                foundSupportedLink = true
                 do {
                     return try await importRemotePlaylist(from: url)
+                } catch PlaylistImportError.unsupportedLink {
+                    // 不是可识别的歌单链接，继续试下一个。
+                    continue
                 } catch {
                     lastError = error
                 }
             }
-            if foundSupportedLink {
-                throw lastError ?? PlaylistImportError.invalidFormat
-            }
-            throw PlaylistImportError.unsupportedLink
+            throw lastError ?? PlaylistImportError.unsupportedLink
         }
 
         if let data = value.data(using: .utf8),
@@ -305,11 +296,13 @@ private enum PlaylistImportService {
 
     private enum RemotePlaylistPlatform {
         case netease
+        case qishui
         case catalog(LXCatalogPlatform)
 
         var displayName: String {
             switch self {
             case .netease: return LXCatalogPlatform.wy.displayName
+            case .qishui: return "汽水音乐"
             case .catalog(let platform): return platform.displayName
             }
         }
@@ -322,14 +315,24 @@ private enum PlaylistImportService {
 
     private static func importRemotePlaylist(from url: URL) async throws -> ImportedPlaylist {
         let resolvedURL = (try? await resolveRedirect(from: url)) ?? url
-        guard let reference = playlistReference(from: resolvedURL)
-                ?? playlistReference(from: url) else {
+        var reference = playlistReference(from: resolvedURL) ?? playlistReference(from: url)
+        // 汽水短链（qishui.douyin.com/s/…）跳转后也不一定带 ID，
+        // 需要抓页面 HTML 才能拿到 playlist_id。
+        if reference == nil {
+            reference = await qishuiShortLinkReference(from: resolvedURL)
+        }
+        if reference == nil {
+            reference = await qishuiShortLinkReference(from: url)
+        }
+        guard let reference else {
             throw PlaylistImportError.unsupportedLink
         }
 
         switch reference.platform {
         case .netease:
             return try await importNeteasePlaylist(id: reference.id)
+        case .qishui:
+            return try await importQishuiPlaylist(id: reference.id)
         case .catalog(let platform):
             guard platform != .aggregate else { throw PlaylistImportError.unsupportedLink }
             do {
@@ -348,6 +351,56 @@ private enum PlaylistImportService {
                 throw PlaylistImportError.invalidFormat
             }
         }
+    }
+
+    private static func importQishuiPlaylist(id: String) async throws -> ImportedPlaylist {
+        do {
+            let page = try await QishuiCatalogService.playlistDetail(id: id, limit: 1000)
+            guard !page.tracks.isEmpty else { throw PlaylistImportError.noTracks }
+            return ImportedPlaylist(name: page.name,
+                                    coverURL: page.coverURL,
+                                    sourceName: RemotePlaylistPlatform.qishui.displayName,
+                                    tracks: page.tracks)
+        } catch let error as PlaylistImportError {
+            throw error
+        } catch {
+            throw PlaylistImportError.invalidFormat
+        }
+    }
+
+    /// 汽水短链：先看 URL 里有没有 playlist_id，没有就抓分享页 HTML 再匹配。
+    private static func qishuiShortLinkReference(from url: URL) async -> RemotePlaylistReference? {
+        guard let host = url.host?.lowercased(), host.contains("qishui") else { return nil }
+        if let id = qishuiPlaylistID(from: url) {
+            return RemotePlaylistReference(platform: .qishui, id: id)
+        }
+        guard let html = try? await fetchHTML(url),
+              let id = qishuiPlaylistID(fromHTML: html) else { return nil }
+        return RemotePlaylistReference(platform: .qishui, id: id)
+    }
+
+    private static func qishuiPlaylistID(from url: URL) -> String? {
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let query = Dictionary(uniqueKeysWithValues: (components?.queryItems ?? []).map {
+            ($0.name.lowercased(), $0.value ?? "")
+        })
+        if let id = query["playlist_id"] ?? query["playlistid"],
+           id.range(of: #"^\d{6,}$"#, options: .regularExpression) != nil {
+            return id
+        }
+        return nil
+    }
+
+    private static func qishuiPlaylistID(fromHTML html: String) -> String? {
+        let pattern = #"playlist_id[^0-9]{0,8}(\d{6,})"#
+        guard let expression = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return nil
+        }
+        let range = NSRange(html.startIndex..., in: html)
+        guard let match = expression.firstMatch(in: html, range: range),
+              match.numberOfRanges > 1,
+              let idRange = Range(match.range(at: 1), in: html) else { return nil }
+        return String(html[idRange])
     }
 
     private static func importNeteasePlaylist(id: String) async throws -> ImportedPlaylist {
@@ -395,12 +448,13 @@ private enum PlaylistImportService {
                                 sourceName: "网易云", tracks: tracks)
     }
 
-    private static func resolvedPlaylistReference(from url: URL) async throws -> RemotePlaylistReference {
-        let resolvedURL = try await resolveRedirect(from: url)
-        guard let reference = playlistReference(from: resolvedURL) else {
-            throw PlaylistImportError.unsupportedLink
-        }
-        return reference
+    private static func fetchHTML(_ url: URL) async throws -> String {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 30
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+                         forHTTPHeaderField: "User-Agent")
+        let (data, _) = try await URLSession.shared.data(for: request)
+        return String(data: data, encoding: .utf8) ?? ""
     }
 
     /// Finds the public playlist identifier in a platform share URL. The
@@ -434,6 +488,14 @@ private enum PlaylistImportService {
                 return RemotePlaylistReference(platform: .netease, id: String(id))
             }
             return nil
+        }
+
+        if host.contains("qishui.com") || host.contains("qishui.douyin.com") {
+            let id = query["playlist_id"] ?? query["playlistid"]
+            guard let id, id.range(of: #"^\d{6,}$"#, options: .regularExpression) != nil else {
+                return nil
+            }
+            return RemotePlaylistReference(platform: .qishui, id: id)
         }
 
         if host == "y.qq.com" || host.hasSuffix(".y.qq.com") || host == "c.y.qq.com" {

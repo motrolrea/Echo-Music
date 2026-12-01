@@ -88,13 +88,27 @@ enum LockScreenAnimatedArtwork {
         }
     }
 
+    /// `UIImage.cgImage` 是未应用 EXIF 方向的原始位图；封面若带 180°/镜像方向，
+    /// 直接写进视频就会出现上下颠倒 + 镜像。先重绘成 .up 再取位图。
+    private static func uprightCGImage(_ image: UIImage) -> CGImage? {
+        guard let cgImage = image.cgImage else { return nil }
+        guard image.imageOrientation != .up else { return cgImage }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let normalized = UIGraphicsImageRenderer(size: image.size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+        }
+        return normalized.cgImage
+    }
+
     private static func renderVideo(image: UIImage, size: CGSize, identifier: String,
                                     lowResolution: Bool) async -> URL? {
         let url = directory.appendingPathComponent("\(identifier).mp4")
         if FileManager.default.fileExists(atPath: url.path) { return url }
         return await Task.detached(priority: .utility) { () -> URL? in
             try? FileManager.default.removeItem(at: url)
-            guard let cgImage = image.cgImage,
+            guard let cgImage = Self.uprightCGImage(image),
                   let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return nil }
             let width = Int(size.width)
             let height = Int(size.height)
@@ -151,9 +165,8 @@ enum LockScreenAnimatedArtwork {
                     let drawHeight = imageHeight * zoom
                     let drift = CGFloat(height) * 0.02 * CGFloat(sin(2 * Double.pi * Double(index) / Double(frames)))
                     context.interpolationQuality = .high
-                    // CGContext 的原点在左下，直接画进像素缓冲会上下颠倒。
-                    context.translateBy(x: 0, y: CGFloat(height))
-                    context.scaleBy(x: 1, y: -1)
+                    // CGContext 与 CVPixelBuffer 都是自上而下的行序，不能再翻一次，
+                    // 否则锁屏上会上下颠倒并镜像。
                     context.draw(cgImage, in: CGRect(x: (CGFloat(width) - drawWidth) / 2,
                                                      y: (CGFloat(height) - drawHeight) / 2 + drift,
                                                      width: drawWidth, height: drawHeight))

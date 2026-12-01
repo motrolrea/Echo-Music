@@ -14,9 +14,11 @@ struct RecordShelfView: UIViewRepresentable {
     /// iPad 宽屏（左栏 + 右唱片架）用全屏参数；iPhone 用半屏参数。
     var wide: Bool = false
     var onSelect: (Int) -> Void
+    /// 滑动浏览时聚焦到哪张唱片（只切换标题/歌词，不触发播放）。
+    var onFocus: ((Int) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(wide: wide, onSelect: onSelect)
+        Coordinator(wide: wide, onSelect: onSelect, onFocus: onFocus)
     }
 
     func makeUIView(context: Context) -> SCNView {
@@ -36,6 +38,7 @@ struct RecordShelfView: UIViewRepresentable {
 
     func updateUIView(_ view: SCNView, context: Context) {
         context.coordinator.onSelect = onSelect
+        context.coordinator.onFocus = onFocus
         context.coordinator.sync(tracks: tracks, currentIndex: currentIndex, artwork: currentArtwork)
     }
 
@@ -46,6 +49,7 @@ struct RecordShelfView: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         var onSelect: (Int) -> Void
+        var onFocus: ((Int) -> Void)?
 
         let scene = SCNScene()
         let cameraNode = SCNNode()
@@ -68,6 +72,7 @@ struct RecordShelfView: UIViewRepresentable {
         /// 收回动画期间继续用这个下标计算展开布局，避免瞬间跳回书脊位置。
         private var layoutIndex: Int?
         private var lastCurrent = -1
+        private var lastFocus = -1
         private var windowCenter = -1
         /// 列表较短时一次性铺满全部唱片，滑动不必重建节点。
         private var windowIsComplete = false
@@ -82,27 +87,42 @@ struct RecordShelfView: UIViewRepresentable {
         private var lastTickTime: CFTimeInterval = 0
         private var syncedTracks: [Track] = []
 
-        /// 与网页 three.js 版一致的几何：相机 FOV 30°、唱片 0.52、厚度 1/22。
-        private let albumSize: CGFloat = 0.52
-        private let albumThickness: CGFloat = 0.52 / 22
+        /// 与预览页一致的几何：宽屏（cinema）与半屏两套。
+        private let albumSize: CGFloat = 0.62
+        private let albumThickness: CGFloat = 0.62 / 22
         private var pitch: CGFloat = 0.17
+        private var rightGap: CGFloat = 0.56
+        private var leftGap: CGFloat = 0.65
+        private let stackPitch: CGFloat = 0.19
         private let bodyZ: CGFloat = 0.32
         private let depthZ: CGFloat = 0.035
-        private var albumScale: Float = 1.08
+        private var albumScale: Float = 1.10
+        /// 全屏时整排书架略微左移，给右侧留出呼吸空间。
+        private var groupX: CGFloat = -0.18
         /// 封面盒在厚度方向的额外压缩。
         private var thicknessFactor: Float = 0.935
-        private var cameraPosition = SCNVector3(0, 0.07, 2.9856406)
+        private var cameraPosition = SCNVector3(-0.18, 0.07, 3.03)
         private let spineAngle = Float(87.5 * Double.pi / 180)
+        private let frontAngle = Float(16 * Double.pi / 180)
+        private let frontTiltX = Float(-15 * Double.pi / 180)
+        private let frontTiltZ = Float(6 * Double.pi / 180)
         private let windowRadius = 10
         /// 拖动多少点换一张。
         private let dragStep: CGFloat = 70
 
-        init(wide: Bool, onSelect: @escaping (Int) -> Void) {
+        init(wide: Bool, onSelect: @escaping (Int) -> Void,
+             onFocus: ((Int) -> Void)?) {
             self.onSelect = onSelect
+            self.onFocus = onFocus
             if !wide {
-                // 半屏：相机再近一点，封面略放大，整排仍在画面中央。
-                albumScale = 1.22
-                cameraPosition = SCNVector3(0, 0.07, 2.80)
+                // 半屏：唱片更近、更大，整排居中。
+                pitch = 0.17
+                rightGap = 0.74
+                leftGap = 0.76
+                albumScale = 1.40
+                groupX = 0
+                thicknessFactor = 1.1
+                cameraPosition = SCNVector3(0, 0.07, 2.75)
             }
             super.init()
             buildScene()
@@ -157,6 +177,15 @@ struct RecordShelfView: UIViewRepresentable {
                                         stiffness: 200, damping: 26)
             scroll = scrollStep.value
             scrollVelocity = scrollStep.velocity
+
+            // 选中区域滑到哪张，就把焦点同步给外面（标题/歌词跟着换，但不播放）。
+            if !trackIDs.isEmpty {
+                let focused = min(max(Int(scroll.rounded()), 0), trackIDs.count - 1)
+                if focused != lastFocus {
+                    lastFocus = focused
+                    onFocus?(focused)
+                }
+            }
 
             let layoutStep = springStep(layoutMix, layoutVelocity,
                                         target: expandedIndex == nil ? 0 : 1, dt: dt,
@@ -458,35 +487,36 @@ struct RecordShelfView: UIViewRepresentable {
             let spineX = offset * pitch
             let spineZ = bodyZ - depthZ * min(abs(offset), 4)
 
-            // 展开态沿用网页 three.js 的排布：当前封面居中朝前，
-            // 两侧依次后退、缩小并向外转开（30° → 62° → 82°）。
             var expandedX = spineX
             var expandedZ = spineZ
-            var expandedAngle = Float(spineAngle)
-            var expandedScale = albumScale
+            // 用 layoutIndex 而不是 expandedIndex：收回动画期间仍按展开布局插值。
             if let expanded = layoutIndex {
-                let distance = CGFloat(album.index - expanded)
-                let magnitude = abs(distance)
-                let sign: CGFloat = distance == 0 ? 0 : (distance > 0 ? 1 : -1)
-                let near: CGFloat = 0.58
-                let far: CGFloat = 0.46
-                expandedX = sign * (magnitude < 1 ? magnitude * near : near + (magnitude - 1) * far)
-                expandedZ = -0.16 * min(magnitude, 4)
-                let degrees = min(82, 30 * min(magnitude, 1) + max(0, magnitude - 1) * 32)
-                expandedAngle = Float(-sign * degrees * CGFloat.pi / 180)
-                expandedScale = Float(1.08 - 0.12 * min(magnitude, 1)
-                                      - 0.10 * max(0, min(magnitude, 3) - 1))
+                let distance = album.index - expanded
+                let depth = CGFloat(min(abs(distance), 4))
+                if distance == 0 {
+                    expandedX = groupX
+                    expandedZ = 0.48
+                } else if distance > 0 {
+                    expandedX = groupX + rightGap + CGFloat(distance - 1) * stackPitch
+                    expandedZ = bodyZ - depthZ * depth
+                } else {
+                    expandedX = groupX - leftGap + CGFloat(distance + 1) * stackPitch
+                    expandedZ = bodyZ - depthZ * depth
+                }
             }
 
             let x = spineX + (expandedX - spineX) * layoutMix
             let z = spineZ + (expandedZ - spineZ) * layoutMix
             let y: CGFloat = album.index == layoutIndex ? -0.01 * album.mix : 0
-            let ry = spineAngle + (expandedAngle - spineAngle) * Float(layoutMix)
-            let scale = albumScale + (expandedScale - albumScale) * Float(layoutMix)
+            let ry = spineAngle + (frontAngle - spineAngle) * Float(album.mix)
 
             album.node.position = SCNVector3(Float(x), Float(y), Float(z))
-            album.node.eulerAngles = SCNVector3(0, ry, 0)
-            album.node.scale = SCNVector3(scale, scale, scale * thicknessFactor)
+            album.node.eulerAngles = SCNVector3(frontTiltX * Float(album.mix),
+                                                ry,
+                                                frontTiltZ * Float(album.mix))
+            // 展开时略微缩小，横屏里封面不会顶满画面。
+            let shrink = albumScale * (1 - 0.05 * Float(album.mix))
+            album.node.scale = SCNVector3(shrink, shrink, shrink * thicknessFactor)
             album.node.opacity = CGFloat(abs(offset) > CGFloat(windowRadius) ? 0.15 : 1)
         }
 
