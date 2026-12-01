@@ -63,6 +63,9 @@ struct RecordShelfView: UIViewRepresentable {
         private var trackIDs: [Int] = []
         private var coverCache: [Int: UIImage] = [:]
         private var spineCache: [Int: UIImage] = [:]
+        private var spineQueue: [(id: Int, title: String, artist: String)] = []
+        private var spinePreparationScheduled = false
+        private var isDragging = false
         private var pendingCovers: Set<Int> = []
 
         private var scroll: CGFloat = 0
@@ -133,7 +136,7 @@ struct RecordShelfView: UIViewRepresentable {
             groupX = wide ? -0.18 : 0
             thicknessFactor = isPad ? (wide ? 0.89 : 1.04) : 1.1
             let baseScale: Float = wide ? 1.10 : 1.40
-            albumScale = baseScale * (isPad ? (landscape ? 1 : 0.93) : (landscape ? 1.12 : 0.80))
+            albumScale = isPad ? baseScale * (landscape ? 1 : 0.93) : (landscape ? 1.65 : 1.05)
             cameraPosition = wide ? SCNVector3(-0.18, 0.07, 3.03) : SCNVector3(0, 0.07, 2.75)
             cameraNode.position = cameraPosition
             albums.forEach { apply($0) }
@@ -141,6 +144,8 @@ struct RecordShelfView: UIViewRepresentable {
         }
 
         func stop() {
+            spineQueue = []
+            isDragging = false
             pauseRendering()
             NotificationCenter.default.removeObserver(self)
             observingLifecycle = false
@@ -202,10 +207,12 @@ struct RecordShelfView: UIViewRepresentable {
             // 这样收回和展开一样是连续插值，而不是瞬间弹回书脊。
             if let expandedIndex { layoutIndex = expandedIndex }
 
-            let scrollStep = springStep(scroll, scrollVelocity, target: targetScroll, dt: dt,
-                                        stiffness: 200, damping: 26)
-            scroll = scrollStep.value
-            scrollVelocity = scrollStep.velocity
+            if !isDragging {
+                let scrollStep = springStep(scroll, scrollVelocity, target: targetScroll, dt: dt,
+                                            stiffness: 200, damping: 26)
+                scroll = scrollStep.value
+                scrollVelocity = scrollStep.velocity
+            }
 
             // 选中区域滑到哪张，就把焦点同步给外面（标题/歌词跟着换，但不播放）。
             if !trackIDs.isEmpty {
@@ -253,7 +260,7 @@ struct RecordShelfView: UIViewRepresentable {
             }
 
             // 全部静止后降温：连续 40 帧无运动就停掉渲染，交互时再唤醒。
-            let moving = abs(scrollVelocity) > 0.01 || abs(layoutVelocity) > 0.01
+            let moving = isDragging || abs(scrollVelocity) > 0.01 || abs(layoutVelocity) > 0.01
                 || abs(scroll - targetScroll) > 0.0008
                 || abs(layoutMix - (expandedIndex == nil ? 0 : 1)) > 0.0008
                 || pendingExpand != nil
@@ -398,18 +405,29 @@ struct RecordShelfView: UIViewRepresentable {
             case .began:
                 expandedIndex = nil
                 pendingExpand = nil
-                dragStart = targetScroll
+                isDragging = true
+                dragStart = scroll
+                targetScroll = scroll
+                scrollVelocity = 0
             case .changed:
                 let delta = gesture.translation(in: view).x
                 targetScroll = dragStart - delta / dragStep
                 clampScroll()
-            case .ended, .cancelled:
+                scroll = targetScroll
+                scrollVelocity = 0
+            case .ended:
+                isDragging = false
                 let translation = gesture.translation(in: view).x
                 let velocity = gesture.velocity(in: view).x
                 // 甩动最多再带 2.5 张，避免一下滑太远。
                 let fling = min(max(velocity / 700, -2.5), 2.5)
                 targetScroll = dragStart - translation / dragStep - fling
                 targetScroll = targetScroll.rounded()
+                clampScroll()
+            case .cancelled, .failed:
+                isDragging = false
+                targetScroll = scroll.rounded()
+                scrollVelocity = 0
                 clampScroll()
             default:
                 break
@@ -544,7 +562,13 @@ struct RecordShelfView: UIViewRepresentable {
                 }
                 let album = ShelfAlbum(index: queueIndex, trackId: track.id,
                                        size: albumSize, thickness: albumThickness)
-                album.spine.diffuse.contents = spineTexture(for: track)
+                if let cached = spineCache[track.id] {
+                    album.spine.diffuse.contents = cached
+                } else {
+                    album.spine.diffuse.contents = UIColor(
+                        hue: CGFloat(Self.seed(for: track.name) % 360) / 360,
+                        saturation: 0.42, brightness: 0.58, alpha: 1)
+                }
                 album.node.name = "album:\(queueIndex)"
                 if let cached = coverCache[track.id] {
                     album.front.diffuse.contents = cached
@@ -554,6 +578,7 @@ struct RecordShelfView: UIViewRepresentable {
                 apply(album)
                 return album
             }
+            prepareSpines(around: center, tracks: tracks)
             coverAnchor = center
             loadVisibleCovers(around: center, in: tracks)
         }
@@ -572,11 +597,17 @@ struct RecordShelfView: UIViewRepresentable {
                 if distance == 0 {
                     expandedX = groupX
                     expandedZ = 0.48
-                } else if distance > 0 {
-                    expandedX = groupX + rightGap + CGFloat(distance - 1) * stackPitch
+                } else if configuration?.isPad == true {
+                    if distance > 0 {
+                        expandedX = groupX + rightGap + CGFloat(distance - 1) * stackPitch
+                    } else {
+                        expandedX = groupX - leftGap + CGFloat(distance + 1) * stackPitch
+                    }
                     expandedZ = bodyZ - depthZ * depth
                 } else {
-                    expandedX = groupX - leftGap + CGFloat(distance + 1) * stackPitch
+                    let taper = max(0, CGFloat(windowRadius - abs(distance)) / CGFloat(windowRadius - 1))
+                    let gap = distance > 0 ? rightGap : leftGap
+                    expandedX = spineX + (distance > 0 ? 1 : -1) * (gap - pitch) * taper
                     expandedZ = bodyZ - depthZ * depth
                 }
             }
@@ -643,15 +674,41 @@ struct RecordShelfView: UIViewRepresentable {
             title.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
         }
 
-        /// 书脊纹理按歌曲缓存，滑动换窗口时不再重复绘制。
-        private func spineTexture(for track: Track) -> UIImage {
-            if let cached = spineCache[track.id] { return cached }
-            if spineCache.count > 160 { spineCache.removeAll() }
-            let image = spineImage(title: track.name,
-                                   artist: track.artistNames,
-                                   seed: Self.seed(for: track.name))
-            spineCache[track.id] = image
-            return image
+        /// 主线程逐张异步准备，避免窗口重建时集中绘字，也无需跨隔离域传递 UIImage。
+        private func prepareSpines(around center: Int, tracks: [Track]) {
+            spineQueue = albums.sorted { abs($0.index - center) < abs($1.index - center) }
+                .filter { spineCache[$0.trackId] == nil }
+                .map { album in
+                    let track = tracks[album.index]
+                    return (id: track.id, title: track.name, artist: track.artistNames)
+                }
+            scheduleNextSpine()
+        }
+
+        private func scheduleNextSpine() {
+            guard !spinePreparationScheduled, !spineQueue.isEmpty else { return }
+            spinePreparationScheduled = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(8)) { [weak self] in
+                guard let self else { return }
+                self.spinePreparationScheduled = false
+                guard self.sceneView != nil, !self.spineQueue.isEmpty else { return }
+                let item = self.spineQueue.removeFirst()
+                if self.spineCache[item.id] == nil {
+                    let image = self.spineImage(title: item.title, artist: item.artist,
+                                               seed: Self.seed(for: item.title))
+                    self.spineCache[item.id] = image
+                    let liveIDs = Set(self.albums.map(\.trackId))
+                    while self.spineCache.count > 160,
+                          let stale = self.spineCache.keys.first(where: { !liveIDs.contains($0) }) {
+                        self.spineCache.removeValue(forKey: stale)
+                    }
+                    for album in self.albums where album.trackId == item.id {
+                        album.spine.diffuse.contents = image
+                    }
+                    self.wake()
+                }
+                self.scheduleNextSpine()
+            }
         }
 
         /// 书脊：底色 + 侧光渐变 + 竖排「歌名 · 歌手」。
@@ -660,7 +717,9 @@ struct RecordShelfView: UIViewRepresentable {
             let size = CGSize(width: 48, height: 1024)
             let hue = CGFloat(seed % 360) / 360
             let base = UIColor(hue: hue, saturation: 0.42, brightness: 0.58, alpha: 1)
-            let renderer = UIGraphicsImageRenderer(size: size)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let renderer = UIGraphicsImageRenderer(size: size, format: format)
             return renderer.image { context in
                 let g = context.cgContext
                 base.setFill()

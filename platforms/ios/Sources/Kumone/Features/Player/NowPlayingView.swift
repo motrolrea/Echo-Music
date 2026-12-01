@@ -930,7 +930,7 @@ struct NowPlayingView: View {
                 .frame(height: showsSideLyrics ? 0 : lyricsHeight, alignment: .top)
                 .opacity(showsSideLyrics ? 0 : 1)
                 .clipped()
-                .padding(.bottom, showsSideLyrics ? 0 : 17)
+                .padding(.bottom, showsSideLyrics ? 0 : (shelfIsPad ? 17 : 10))
 
             VStack(spacing: landscape ? 6 : 10) {
                 NowPlayingScrubber(onShowQuality: nil)
@@ -963,7 +963,7 @@ struct NowPlayingView: View {
         }
         .padding(.horizontal, 18)
         .padding(.top, 8)
-        .padding(.bottom, 6)
+        .padding(.bottom, shelfIsPad ? 6 : 0)
         .frame(width: size.width, height: size.height, alignment: .top)
         .clipped()
     }
@@ -1008,7 +1008,7 @@ struct NowPlayingView: View {
         let loading = !isCurrent && (focusTrack.map { shelfFocusLyrics[$0.id] == nil } ?? false)
         let bigSize: CGFloat = shelfIsPad ? 20 : 16
         let smallSize: CGFloat = shelfIsPad ? 15 : 12
-        return VStack(spacing: 4) {
+        return VStack(spacing: shelfIsPad ? 4 : 3) {
             ForEach(-1...1, id: \.self) { offset in
                 let index = active + offset
                 let text = lines.isEmpty
