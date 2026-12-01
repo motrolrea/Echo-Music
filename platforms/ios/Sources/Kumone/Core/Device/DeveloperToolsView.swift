@@ -325,7 +325,7 @@ struct DeveloperToolsView: View {
 // MARK: - 实时刷新率浮层
 
 @MainActor
-final class DeveloperFPSOverlay {
+final class DeveloperFPSOverlay: NSObject {
     static let shared = DeveloperFPSOverlay()
 
     private var window: UIWindow?
@@ -334,6 +334,27 @@ final class DeveloperFPSOverlay {
     private var lastTimestamp: CFTimeInterval = 0
     private var frames = 0
     private(set) var currentFPS = 0
+
+    private override init() {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(suspend), name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(suspend), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(resume), name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    @objc private func suspend() {
+        link?.invalidate()
+        link = nil
+        lastTimestamp = 0
+        frames = 0
+    }
+
+    @objc private func resume() {
+        guard window != nil, link == nil, UIApplication.shared.applicationState == .active else { return }
+        let l = CADisplayLink(target: Ticker(owner: self), selector: #selector(Ticker.tick(_:)))
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
 
     func setVisible(_ visible: Bool) {
         visible ? show() : hide()
@@ -360,15 +381,11 @@ final class DeveloperFPSOverlay {
         w.rootViewController = vc
         w.isHidden = false
         window = w
-
-        let l = CADisplayLink(target: Ticker(owner: self), selector: #selector(Ticker.tick(_:)))
-        l.add(to: .main, forMode: .common)
-        link = l
+        resume()
     }
 
     private func hide() {
-        link?.invalidate()
-        link = nil
+        suspend()
         window?.isHidden = true
         window = nil
     }

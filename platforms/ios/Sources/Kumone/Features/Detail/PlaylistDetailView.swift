@@ -75,6 +75,7 @@ struct PlaylistDetailView: View {
     @EnvironmentObject private var account: AccountStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var showFullDescription = false
+    @State private var isUpdatingSubscription = false
 
     init(playlistID: Int, isLikedList: Bool = false) {
         self.playlistID = playlistID
@@ -258,6 +259,8 @@ struct PlaylistDetailView: View {
                             .background(.primary.opacity(0.06), in: Circle())
                     }
                     .buttonStyle(.pressable)
+                    .disabled(isUpdatingSubscription)
+                    .accessibilityLabel(detail.subscribed ? "取消网易云订阅" : "订阅到网易云")
                 }
             }
         }
@@ -360,7 +363,7 @@ struct PlaylistDetailView: View {
                 Button {
                     toggleSubscribe(detail)
                 } label: {
-                    Label(detail.subscribed ? String(localized: "已收藏") : String(localized: "收藏"),
+                    Label(detail.subscribed ? String(localized: "已订阅网易云") : String(localized: "订阅到网易云"),
                           systemImage: detail.subscribed ? "checkmark" : "plus")
                         .font(.system(size: 13, weight: .medium))
                         .padding(.horizontal, 14)
@@ -368,6 +371,7 @@ struct PlaylistDetailView: View {
                         .background(.primary.opacity(0.06), in: Capsule())
                 }
                 .buttonStyle(.pressable)
+                .disabled(isUpdatingSubscription)
             }
 
             Spacer()
@@ -406,7 +410,7 @@ struct PlaylistDetailView: View {
                 coverURL: detail.coverImgUrl,
                 subtitle: detail.creator?.nickname
             )
-            ToastCenter.shared.show(added ? "已收藏歌单" : "已取消收藏歌单")
+            ToastCenter.shared.show(added ? "已收藏歌单到本地" : "已取消本地歌单收藏")
         } label: {
             if compact {
                 Image(systemName: favorites.contains(kind: .playlist, source: "wy", providerID: String(detail.id))
@@ -417,7 +421,7 @@ struct PlaylistDetailView: View {
                     .background(.primary.opacity(0.06), in: Circle())
             } else {
                 Label(favorites.contains(kind: .playlist, source: "wy", providerID: String(detail.id))
-                      ? "已收藏" : "收藏", systemImage: "bookmark")
+                      ? "已收藏到本地" : "收藏到本地", systemImage: "bookmark")
                     .font(.system(size: 13, weight: .medium))
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
@@ -425,6 +429,8 @@ struct PlaylistDetailView: View {
             }
         }
         .buttonStyle(.pressable)
+        .accessibilityLabel(favorites.contains(kind: .playlist, source: "wy", providerID: String(detail.id))
+                            ? "取消本地歌单收藏" : "收藏歌单到本地")
     }
 
     private func startHeartbeat() {
@@ -445,14 +451,20 @@ struct PlaylistDetailView: View {
     }
 
     private func toggleSubscribe(_ detail: PlaylistDetail) {
-        Task {
+        guard account.isLoggedIn, !isUpdatingSubscription else { return }
+        let targetSubscribed = !detail.subscribed
+        isUpdatingSubscription = true
+        Task { @MainActor in
+            defer { isUpdatingSubscription = false }
             do {
-                try await NeteaseAPI.subscribePlaylist(id: detail.id, subscribe: !detail.subscribed)
-                model.detail?.subscribed.toggle()
-                await account.refreshLibrary()
+                try await NeteaseAPI.subscribePlaylist(id: detail.id, subscribe: targetSubscribed)
             } catch {
                 ToastCenter.shared.show(error.localizedDescription)
+                return
             }
+            model.detail?.subscribed = targetSubscribed
+            ToastCenter.shared.show(targetSubscribed ? "已订阅到网易云" : "已取消网易云订阅")
+            await account.refreshLibrary()
         }
     }
 

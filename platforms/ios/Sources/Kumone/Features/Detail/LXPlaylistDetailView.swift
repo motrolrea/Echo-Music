@@ -139,7 +139,7 @@ struct LXPlaylistDetailView: View {
                 coverURL: detail.coverURL,
                 subtitle: detail.author
             )
-            ToastCenter.shared.show(added ? "已收藏歌单" : "已取消收藏歌单")
+            ToastCenter.shared.show(added ? "已收藏歌单到本地" : "已取消本地歌单收藏")
         } label: {
             Image(systemName: isFavorite ? "bookmark.fill" : "bookmark")
                 .font(.title3.weight(.semibold))
@@ -148,6 +148,6 @@ struct LXPlaylistDetailView: View {
                 .background(.primary.opacity(0.07), in: Circle())
         }
         .buttonStyle(.pressable)
-        .accessibilityLabel(isFavorite ? "取消收藏歌单" : "收藏歌单")
+        .accessibilityLabel(isFavorite ? "取消本地歌单收藏" : "收藏歌单到本地")
     }
 }

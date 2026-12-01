@@ -85,9 +85,7 @@ struct NowPlayingView: View {
                 }
 
                 #if os(iOS)
-                // 唱片架只提供横屏布局：即使旋转还没完成，也先按横屏排。
-                // 宽屏（iPad / 横屏）也要按设置里选的播放器模式切换版式，
-                // 以前所有非唱片架模式都落到同一个 regularLayout，看起来"都一样"。
+                // 唱片架按实际容器适配方向，兼容旋转和 iPad 分屏。
                 if settings.nowPlayingMode == .shelf {
                     shelfLandscapeLayout(size: geo.size)
                 } else if phoneLandscape {
@@ -833,10 +831,10 @@ struct NowPlayingView: View {
 
     private func shelfLandscapeLayout(size: CGSize) -> some View {
         let vocal = settings.vocalSeparationEnabled
-        // 与网页 three.js 版一致：顶部歌名/歌手，中间 3D 唱片架，
-        // 唱片架下面是歌词，再往下才是进度条与控制条。
-        let controlsHeight: CGFloat = vocal ? 150 : 102
-        let lyricsHeight: CGFloat = shelfIsPad ? 108 : 88
+        let landscape = size.width > size.height
+        let phonePortrait = !shelfIsPad && !landscape
+        let controlsHeight: CGFloat = vocal ? (landscape ? 108 : 150) : (landscape ? 86 : 102)
+        let lyricsHeight: CGFloat = shelfIsPad ? 108 : (landscape ? 66 : 88)
         // 全屏时左上角有展开/关闭按钮，标题左右都要避开。
         let headerInset: CGFloat = (embedded && !fillsWindow) ? 28 : 78
         return VStack(spacing: 2) {
@@ -848,44 +846,48 @@ struct NowPlayingView: View {
                 tracks: player.activeQueue,
                 currentIndex: player.currentIndex,
                 currentArtwork: artworkImage,
-                wide: UIDevice.current.userInterfaceIdiom == .pad && fillsWindow,
+                wide: shelfIsPad && fillsWindow,
+                landscape: size.width > size.height,
+                isPad: shelfIsPad,
                 onSelect: player.playQueueIndex,
                 onFocus: { index in
                     if shelfFocus != index { shelfFocus = index }
                 }
             )
-            .id(fillsWindow)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
 
             shelfLyricsPreview
                 .frame(height: lyricsHeight, alignment: .top)
                 // 歌词贴着唱片架，离下面的进度条留出呼吸空间。
-                .padding(.bottom, 16)
+                .padding(.bottom, 13)
 
-            VStack(spacing: 10) {
+            VStack(spacing: landscape ? 6 : 10) {
                 NowPlayingScrubber(onShowQuality: nil)
                     .padding(.horizontal, 22)
 
-                HStack(spacing: 14) {
-                    if vocal {
-                        // 开人声分离：控制留在左半边，中间横向推子，右侧音质。
+                if vocal && landscape {
+                    HStack(spacing: 14) {
                         shelfTransportControls
-                            .frame(width: max(size.width * 0.32, 200), alignment: .leading)
                         Spacer(minLength: 8)
                         VocalSeparationBar()
                             .frame(maxWidth: 250)
                         Spacer(minLength: 8)
-                        shelfQualityButton
-                    } else {
-                        // 关人声分离：上一首 / 播放 / 下一首回到居中。
-                        Spacer(minLength: 0)
-                        shelfTransportControls
-                        Spacer(minLength: 0)
-                        shelfQualityButton
+                        shelfQualityButton(compact: false)
+                    }
+                    .padding(.horizontal, 24)
+                } else {
+                    shelfTransportControls
+                        .frame(maxWidth: .infinity)
+                        .overlay(alignment: .trailing) {
+                            shelfQualityButton(compact: phonePortrait)
+                        }
+                        .padding(.horizontal, phonePortrait ? 0 : 24)
+                    if vocal {
+                        VocalSeparationBar()
+                            .frame(maxWidth: 250)
                     }
                 }
-                .padding(.horizontal, 24)
             }
             .frame(height: controlsHeight, alignment: .top)
         }
@@ -963,7 +965,7 @@ struct NowPlayingView: View {
     }
 
     private var shelfTransportControls: some View {
-        HStack(spacing: 24) {
+        HStack(spacing: 20) {
             shelfTransportButton(player.isFMMode ? "trash" : "backward.fill",
                                  size: 22,
                                  action: player.isFMMode ? player.fmTrash : player.previous)
@@ -975,16 +977,26 @@ struct NowPlayingView: View {
         .fixedSize()
     }
 
-    private var shelfQualityButton: some View {
+    private func shelfQualityButton(compact: Bool) -> some View {
         Button {
             activeSheet = .quality
         } label: {
-            Label(shelfQualityText, systemImage: "waveform")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.82))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(.white.opacity(0.10), in: Capsule())
+            Group {
+                if compact {
+                    Image(systemName: "waveform")
+                        .frame(width: 30, height: 30)
+                        .background(.white.opacity(0.10), in: Circle())
+                } else {
+                    Label(shelfQualityText, systemImage: "waveform")
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.white.opacity(0.10), in: Capsule())
+                }
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.82))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .fixedSize()
@@ -1020,13 +1032,14 @@ struct NowPlayingView: View {
                 tracks: player.activeQueue,
                 currentIndex: player.currentIndex,
                 currentArtwork: artworkImage,
-                wide: UIDevice.current.userInterfaceIdiom == .pad && fillsWindow,
+                wide: shelfIsPad && fillsWindow,
+                landscape: size.width > size.height,
+                isPad: shelfIsPad,
                 onSelect: player.playQueueIndex,
                 onFocus: { index in
                     if shelfFocus != index { shelfFocus = index }
                 }
             )
-            .id(fillsWindow)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.bottom, 10)
             NowPlayingScrubber(onShowQuality: { activeSheet = .quality })
@@ -1249,26 +1262,8 @@ struct NowPlayingView: View {
         showQueueOnMobile = false
     }
 
-    /// 唱片架只做横屏：进入时锁横屏，切换其他播放器或关闭播放页时恢复。
-    /// iPad 常驻双栏可以自由旋转，不做方向锁。
     private func updateShelfOrientation() {
-        // iPad 常驻双栏可以自由旋转，不做方向锁（之前这里把 iPad 也锁成横屏）。
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            ShelfOrientation.unlock()
-            return
-        }
-        if settings.nowPlayingMode == .shelf {
-            ShelfOrientation.lockLandscape()
-            // 全屏转场（zoom / cover）期间发起的旋转请求会被系统忽略，
-            // 等转场结束后再请求一次，保证真的转到横屏。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
-                if settings.nowPlayingMode == .shelf {
-                    ShelfOrientation.lockLandscape()
-                }
-            }
-        } else {
-            ShelfOrientation.unlock()
-        }
+        ShelfOrientation.unlock()
     }
 
     private func minimalCompactLayout(size: CGSize) -> some View {

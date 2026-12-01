@@ -62,7 +62,7 @@ public struct IOSMainWindow: View {
             .environmentObject(toasts)
             .tint(Theme.accent)
             .overlay {
-                if floatingEffects { FloatingEffectOverlay() }
+                if floatingEffects { FloatingEffectOverlay().allowsHitTesting(false) }
             }
             .preferredColorScheme(settings.appearance.colorScheme)
             .modifier(EchoCustomFontModifier())
@@ -153,14 +153,8 @@ public struct IOSMainWindow: View {
             }
             .task { QualitySupport.normalizeSelection() }
             .overlay(alignment: .top) {
-                // On modern iOS the now-playing page is a full-screen cover.
-                // Its host overlay is underneath that cover, so render the
-                // same message inside the presentation while it is open.
-                if !player.showNowPlaying, let toast = toasts.current {
-                    ToastView(toast: toast)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                        .padding(.top, 8)
-                        .padding(.horizontal, 56)
+                if !player.showNowPlaying && !showSearch {
+                    toastOverlay
                 }
             }
             // The duration-based spring overload is iOS 17+. Use the
@@ -208,10 +202,10 @@ public struct IOSMainWindow: View {
     }
 
     private var padSplitRoot: some View {
-        HStack(spacing: padSidebarCollapsed ? 0 : 10) {
+        HStack(spacing: padSidebarCollapsed ? 0 : 14) {
             if !padSidebarCollapsed {
                 padSidebar
-                    .frame(width: 248)
+                    .frame(width: 232)
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
 
@@ -219,21 +213,20 @@ public struct IOSMainWindow: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 // 收起功能栏后不再套圆角卡片，播放页真正铺满整窗。
                 .background(padSidebarCollapsed ? Color.clear : PadSidebarPalette.panel,
-                            in: RoundedRectangle(cornerRadius: padSidebarCollapsed ? 0 : 22,
+                            in: RoundedRectangle(cornerRadius: padSidebarCollapsed ? 0 : 26,
                                                  style: .continuous))
-                .clipShape(RoundedRectangle(cornerRadius: padSidebarCollapsed ? 0 : 22,
+                .clipShape(RoundedRectangle(cornerRadius: padSidebarCollapsed ? 0 : 26,
                                             style: .continuous))
-                .overlay(alignment: .topLeading) {
-                    // 功能栏收起后播放页占满整窗，左上角留一个按钮把功能栏叫回来。
-                    if padSidebarCollapsed {
-                        padSidebarExpandButton
-                            .padding(.top, 16)
-                            .padding(.leading, 16)
-                    }
-                }
         }
-        .padding(padSidebarCollapsed ? 0 : 10)
+        .padding(.horizontal, padSidebarCollapsed ? 0 : 16)
+        .padding(.vertical, padSidebarCollapsed ? 0 : 16)
+        .ignoresSafeArea(.container, edges: padSidebarCollapsed ? .all : [])
         .background(PadSidebarPalette.window.ignoresSafeArea())
+        .overlay(alignment: .leading) {
+            padSidebarToggle
+                .padding(.leading, padSidebarCollapsed ? 0 : 233)
+                .zIndex(1)
+        }
         // iPad 不盖全屏播放页：任何「打开正在播放」都回到右侧常驻唱片架。
         .onChange(of: player.showNowPlaying) { show in
             guard show else { return }
@@ -244,7 +237,7 @@ public struct IOSMainWindow: View {
         // 收起功能栏即进入全屏唱片区，宽度与版式一起做动画。
         .animation(.easeInOut(duration: 0.28), value: padSidebarCollapsed)
         .fullScreenCover(isPresented: $showSearch) {
-            tabStack(.search) { SearchView(query: "") }
+            searchPresentation
         }
     }
 
@@ -262,23 +255,23 @@ public struct IOSMainWindow: View {
         }
     }
 
-    /// 收起功能栏后浮在播放页左上角的展开按钮。
-    private var padSidebarExpandButton: some View {
-        Button {
-            Haptics.tap()
-            withAnimation(.easeInOut(duration: 0.28)) {
-                padSidebarCollapsed = false
+    private var searchPresentation: some View {
+        tabStack(.search) { SearchView(query: "") }
+            .overlay(alignment: .top) {
+                toastOverlay
             }
-        } label: {
-            Image(systemName: "sidebar.left")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 36, height: 36)
-                .background(Color.black.opacity(0.32),
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .animation(.spring(response: 0.3, dampingFraction: 0.8), value: toasts.current)
+    }
+
+    @ViewBuilder
+    private var toastOverlay: some View {
+        if let toast = toasts.current {
+            ToastView(toast: toast)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .padding(.top, 8)
+                .padding(.horizontal, 56)
+                .allowsHitTesting(false)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("展开功能栏")
     }
 
     /// 左侧功能栏：对齐网页 three.js 原型的深色卡片样式（红色高亮、歌单分组）。
@@ -309,17 +302,23 @@ public struct IOSMainWindow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("我的")
-
-                padSidebarToggle
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, 14)
+            .padding(.horizontal, 2)
+            .frame(height: 52)
+            .padding(.bottom, 12)
 
+            padSidebarCard
+        }
+        .environment(\.colorScheme, .dark)
+    }
+
+    private var padSidebarCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
             Text("音乐")
                 .font(.system(size: 26, weight: .bold))
                 .foregroundStyle(PadSidebarPalette.primaryText)
                 .padding(.horizontal, 18)
+                .padding(.top, 22)
                 .padding(.bottom, 12)
 
             // 中间功能项与歌单可能超出屏幕高度，允许单独滚动。
@@ -392,8 +391,8 @@ public struct IOSMainWindow: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(PadSidebarPalette.panel,
-                    in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .environment(\.colorScheme, .dark)
     }
 
@@ -417,18 +416,26 @@ public struct IOSMainWindow: View {
         Button {
             Haptics.tap()
             withAnimation(.easeInOut(duration: 0.28)) {
-                padSidebarCollapsed = true
+                padSidebarCollapsed.toggle()
             }
         } label: {
-            Image(systemName: "chevron.left")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(PadSidebarPalette.primaryText.opacity(0.62))
-                .frame(width: 32, height: 32)
-                .background(PadSidebarPalette.circle, in: Circle())
-                .contentShape(Circle())
+            Image(systemName: padSidebarCollapsed ? "chevron.right" : "chevron.left")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(PadSidebarPalette.handleIcon)
+                .frame(width: 22, height: 62)
+                .background(PadSidebarPalette.handle,
+                            in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(.white.opacity(0.08), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+                .shadow(color: .black.opacity(0.45), radius: 9, y: 6)
+                .frame(width: 44, height: 62, alignment: padSidebarCollapsed ? .leading : .center)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("隐藏功能栏")
+        .accessibilityLabel(padSidebarCollapsed ? "展开功能栏" : "隐藏功能栏")
     }
 
     private func padSidebarSection<Content: View>(
@@ -663,7 +670,7 @@ public struct IOSMainWindow: View {
             }
         }
         .fullScreenCover(isPresented: $showSearch) {
-            tabStack(.search) { SearchView(query: "") }
+            searchPresentation
         }
     }
 
@@ -960,6 +967,8 @@ private enum PadSidebarPalette {
     static let primaryText = Color(red: 245 / 255, green: 245 / 255, blue: 247 / 255)
     static let secondaryText = Color(white: 1, opacity: 0.45)
     static let circle = Color(red: 58 / 255, green: 58 / 255, blue: 62 / 255)
+    static let handle = Color(red: 32 / 255, green: 32 / 255, blue: 36 / 255)
+    static let handleIcon = Color(red: 182 / 255, green: 182 / 255, blue: 190 / 255)
 }
 
 extension IOSMainWindow {

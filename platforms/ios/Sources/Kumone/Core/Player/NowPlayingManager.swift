@@ -1,5 +1,6 @@
 import Foundation
 import MediaPlayer
+import Combine
 
 /// System Now Playing integration: media keys, Control Center, lock-screen metadata.
 @MainActor
@@ -17,7 +18,18 @@ final class NowPlayingManager {
     private var fullImage: UIImage?
     private var fullImageKey: String?
 
-    private init() {}
+    private var favoritesObservation: AnyCancellable?
+    private var artworkGeneration = UUID()
+
+    private init() {
+        favoritesObservation = FavoritesStore.shared.$tracks.sink { [weak self] tracks in
+            guard let self else { return }
+            let command = MPRemoteCommandCenter.shared().likeCommand
+            command.isActive = self.currentTrack.map { track in
+                tracks.contains { $0.playbackKey == track.playbackKey }
+            } ?? false
+        }
+    }
 
     // MARK: External sessions (Bilibili videos)
 
@@ -39,6 +51,7 @@ final class NowPlayingManager {
                         duration: Double, rate: Double, handler: ExternalHandler) {
         if external == nil { savedMusicInfo = info }
         external = handler
+        refreshLikeState()
         var videoInfo: [String: Any] = [
             MPMediaItemPropertyTitle: title,
             MPMediaItemPropertyArtist: artist,
@@ -83,6 +96,7 @@ final class NowPlayingManager {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = savedMusicInfo ?? info
         MPNowPlayingInfoCenter.default().playbackState = player?.isPlaying == true ? .playing : .paused
         savedMusicInfo = nil
+        refreshLikeState()
     }
 
     func attach(to player: PlayerService) {
@@ -138,15 +152,26 @@ final class NowPlayingManager {
             return .success
         }
 
-        // Liking is tied to the removed provider account system. Keep the
-        // Control Center command unavailable rather than opening a hidden
-        // built-in account request from a source-only player.
-        center.likeCommand.isEnabled = false
+        center.likeCommand.localizedTitle = "本地收藏"
+        center.likeCommand.addTarget { [weak self] event in
+            guard let self, self.external == nil, let track = self.currentTrack,
+                  let event = event as? MPFeedbackCommandEvent else { return .noActionableNowPlayingItem }
+            // MPFeedbackCommandEvent reports whether this request negates the like.
+            let target = !event.isNegative
+            if FavoritesStore.shared.contains(track) != target {
+                FavoritesStore.shared.toggle(track)
+            }
+            self.refreshLikeState()
+            return .success
+        }
+        refreshLikeState()
     }
 
     /// Reflects the current track's hearted state on the like command.
     func refreshLikeState() {
-        MPRemoteCommandCenter.shared().likeCommand.isActive = false
+        let command = MPRemoteCommandCenter.shared().likeCommand
+        command.isEnabled = external == nil && currentTrack != nil
+        command.isActive = currentTrack.map { FavoritesStore.shared.contains($0) } ?? false
     }
 
     /// A song starting while a video still owns the system player: hand Now Playing back to the
@@ -217,6 +242,8 @@ final class NowPlayingManager {
             return
         }
         artworkTask?.cancel()
+        artworkGeneration = UUID()
+        let generation = artworkGeneration
         let on = SettingsManager.shared.lockScreenImmersiveArtwork
         let shown = on ? image : Self.downscaled(image, side: 256)
         info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: shown.size) { _ in shown }
@@ -225,7 +252,7 @@ final class NowPlayingManager {
         }
         if external == nil { MPNowPlayingInfoCenter.default().nowPlayingInfo = info }
         artworkTask = Task { [weak self] in
-            await self?.applyAnimatedArtwork(image: image, track: track)
+            await self?.applyAnimatedArtwork(image: image, track: track, generation: generation)
         }
     }
 
@@ -240,9 +267,12 @@ final class NowPlayingManager {
     func refreshArtworkMode() {
         guard let track = currentTrack else { return }
         artworkTask?.cancel()
+        artworkGeneration = UUID()
+        let generation = artworkGeneration
         // Always fetch the large cover: the "off" look is just a downscaled copy, so flipping the
         // switch never has to wait for a download.
         let artworkSize = 1024
+        let imageStarted = Date()
         artworkTask = Task { [weak self] in
             let url: URL?
             if let directURL = track.album.picUrl?.resizedImageURL(artworkSize) {
@@ -258,7 +288,9 @@ final class NowPlayingManager {
                 try? await Task.sleep(nanoseconds: 1_200_000_000)
                 if let url { fetched = await ImageCache.shared.image(for: url) }
             }
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, self.artworkGeneration == generation,
+                  self.currentTrack?.playbackKey == track.playbackKey else { return }
+            DiagnosticLogStore.shared.append(level: .info, category: "动态封面", message: "封面图片获取完成", detail: "歌曲：\(track.name)\n来源：\(fetched == nil ? "生成占位图" : "图片缓存/下载")\n图片获取耗时：\(String(format: "%.2f", Date().timeIntervalSince(imageStarted)))s")
             let loaded = fetched ?? Self.placeholderArtwork(for: track)
             // Video covers (16:9) are center-cropped so the system player shows a square cover.
             let image: UIImage = {
@@ -276,13 +308,15 @@ final class NowPlayingManager {
             let artwork = MPMediaItemArtwork(boundsSize: shown.size) { _ in shown }
             self.info[MPMediaItemPropertyArtwork] = artwork
             if self.external == nil { MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info }
-            await self.applyAnimatedArtwork(image: image, track: track)
+            await self.applyAnimatedArtwork(image: image, track: track, generation: generation)
         }
     }
 
     /// iOS 26 immersive lock-screen cover (looping video behind the controls).
-    private func applyAnimatedArtwork(image: UIImage, track: Track) async {
-        guard #available(iOS 26.0, *) else { return }
+    private func applyAnimatedArtwork(image: UIImage, track: Track, generation: UUID) async {
+        guard #available(iOS 26.0, *), !Task.isCancelled,
+              artworkGeneration == generation else { return }
+        let started = Date()
         let keys = MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
         for key in keys { info[key] = nil }
         let settings = SettingsManager.shared
@@ -295,7 +329,8 @@ final class NowPlayingManager {
             key: track.playbackKey,
             lowResolution: settings.lockScreenAnimatedArtworkLowResolution
         )
-        guard !Task.isCancelled, currentTrack?.playbackKey == track.playbackKey,
+        guard !Task.isCancelled, artworkGeneration == generation,
+              currentTrack?.playbackKey == track.playbackKey,
               settings.lockScreenImmersiveArtwork,
               settings.lockScreenAnimatedArtworkAutoPlay else { return }
         for (name, artwork) in artworks {
@@ -307,6 +342,7 @@ final class NowPlayingManager {
             message: artworks.isEmpty ? "动态封面未生成，锁屏只显示静态封面" : "动态封面已交给系统",
             detail: [
                 "歌曲：\(track.name)",
+                "生成/缓存耗时：\(String(format: "%.2f", Date().timeIntervalSince(started)))s",
                 "系统支持：\(keys.isEmpty ? "无（当前系统不支持动态封面）" : keys.joined(separator: ", "))",
                 "已生成：\(artworks.isEmpty ? "无" : artworks.keys.sorted().joined(separator: ", "))",
                 "低分辨率：\(settings.lockScreenAnimatedArtworkLowResolution ? "是" : "否")"

@@ -13,12 +13,15 @@ struct RecordShelfView: UIViewRepresentable {
     let currentArtwork: PlatformImage?
     /// iPad 宽屏（左栏 + 右唱片架）用全屏参数；iPhone 用半屏参数。
     var wide: Bool = false
+    var landscape: Bool = true
+    var isPad: Bool = false
     var onSelect: (Int) -> Void
     /// 滑动浏览时聚焦到哪张唱片（只切换标题/歌词，不触发播放）。
     var onFocus: ((Int) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(wide: wide, onSelect: onSelect, onFocus: onFocus)
+        Coordinator(wide: wide, landscape: landscape, isPad: isPad,
+                    onSelect: onSelect, onFocus: onFocus)
     }
 
     func makeUIView(context: Context) -> SCNView {
@@ -28,8 +31,8 @@ struct RecordShelfView: UIViewRepresentable {
         view.allowsCameraControl = false
         view.antialiasingMode = .multisampling4X
         view.preferredFramesPerSecond = 0
-        view.rendersContinuously = true
-        view.isPlaying = true
+        view.rendersContinuously = false
+        view.isPlaying = false
         view.scene = context.coordinator.scene
         view.pointOfView = context.coordinator.cameraNode
         context.coordinator.installGestures(on: view)
@@ -39,6 +42,7 @@ struct RecordShelfView: UIViewRepresentable {
     func updateUIView(_ view: SCNView, context: Context) {
         context.coordinator.onSelect = onSelect
         context.coordinator.onFocus = onFocus
+        context.coordinator.configure(wide: wide, landscape: landscape, isPad: isPad)
         context.coordinator.sync(tracks: tracks, currentIndex: currentIndex, artwork: currentArtwork)
     }
 
@@ -86,6 +90,9 @@ struct RecordShelfView: UIViewRepresentable {
         private var idleFrames = 0
         private var lastTickTime: CFTimeInterval = 0
         private var syncedTracks: [Track] = []
+        private var configuration: (wide: Bool, landscape: Bool, isPad: Bool)?
+        private var needsVisualUpdate = false
+        private var observingLifecycle = false
 
         /// 与预览页一致的几何：宽屏（cinema）与半屏两套。
         private let albumSize: CGFloat = 0.62
@@ -110,34 +117,51 @@ struct RecordShelfView: UIViewRepresentable {
         /// 拖动多少点换一张。
         private let dragStep: CGFloat = 70
 
-        init(wide: Bool, onSelect: @escaping (Int) -> Void,
-             onFocus: ((Int) -> Void)?) {
+        init(wide: Bool, landscape: Bool, isPad: Bool,
+             onSelect: @escaping (Int) -> Void, onFocus: ((Int) -> Void)?) {
             self.onSelect = onSelect
             self.onFocus = onFocus
-            if !wide {
-                // 半屏：唱片更近、更大，整排居中。
-                pitch = 0.17
-                rightGap = 0.74
-                leftGap = 0.76
-                albumScale = 1.40
-                groupX = 0
-                thicknessFactor = 1.1
-                cameraPosition = SCNVector3(0, 0.07, 2.75)
-            }
             super.init()
             buildScene()
-            start()
+            configure(wide: wide, landscape: landscape, isPad: isPad)
+        }
+
+        func configure(wide: Bool, landscape: Bool, isPad: Bool) {
+            if let configuration, configuration.wide == wide,
+               configuration.landscape == landscape, configuration.isPad == isPad { return }
+            configuration = (wide, landscape, isPad)
+            rightGap = wide ? 0.56 : 0.74
+            leftGap = wide ? 0.65 : 0.76
+            groupX = wide ? -0.18 : 0
+            thicknessFactor = isPad ? (wide ? 0.89 : 1.04) : 1.1
+            let baseScale: Float = wide ? 1.10 : 1.40
+            albumScale = baseScale * (isPad ? (landscape ? 1 : 0.93) : (landscape ? 1.12 : 0.80))
+            cameraPosition = wide ? SCNVector3(-0.18, 0.07, 3.03) : SCNVector3(0, 0.07, 2.75)
+            cameraNode.position = cameraPosition
+            albums.forEach { apply($0) }
+            wake()
         }
 
         func stop() {
-            displayLink?.invalidate()
-            displayLink = nil
-            sceneView?.isPlaying = false
+            pauseRendering()
+            NotificationCenter.default.removeObserver(self)
+            observingLifecycle = false
             sceneView = nil
         }
 
+        @objc private func suspendRendering() {
+            pauseRendering()
+        }
+
+        @objc private func resumeRendering() {
+            if needsVisualUpdate { wake() }
+        }
+
         private func start() {
-            guard displayLink == nil else { return }
+            guard displayLink == nil, sceneView != nil,
+                  UIApplication.shared.applicationState == .active else { return }
+            lastTickTime = 0
+            sceneView?.rendersContinuously = true
             sceneView?.isPlaying = true
             let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 90)
@@ -151,17 +175,24 @@ struct RecordShelfView: UIViewRepresentable {
         private func pauseRendering() {
             displayLink?.invalidate()
             displayLink = nil
+            sceneView?.rendersContinuously = false
             sceneView?.isPlaying = false
+            lastTickTime = 0
         }
 
-        /// 有交互或数据变化时唤醒渲染。
+        /// 只有视觉变化或尚未完成的动画才需要恢复绘制。
         private func wake() {
+            needsVisualUpdate = true
             idleFrames = 0
             guard displayLink == nil else { return }
             start()
         }
 
         @objc private func tick(_ link: CADisplayLink) {
+            guard UIApplication.shared.applicationState == .active else {
+                pauseRendering()
+                return
+            }
             // 用真实帧间隔推进弹簧：掉帧时动画不会忽快忽慢。
             let now = link.timestamp
             let dt = lastTickTime == 0
@@ -228,12 +259,21 @@ struct RecordShelfView: UIViewRepresentable {
 
             // 全部静止后降温：连续 40 帧无运动就停掉渲染，交互时再唤醒。
             let moving = abs(scrollVelocity) > 0.01 || abs(layoutVelocity) > 0.01
-                || albums.contains { abs($0.velocity) > 0.01 }
+                || abs(scroll - targetScroll) > 0.0008
+                || abs(layoutMix - (expandedIndex == nil ? 0 : 1)) > 0.0008
+                || pendingExpand != nil
+                || albums.contains {
+                    abs($0.velocity) > 0.01
+                        || abs($0.mix - ($0.index == expandedIndex ? 1 : 0)) > 0.0008
+                }
             if moving {
                 idleFrames = 0
             } else {
                 idleFrames += 1
-                if idleFrames > 40 { pauseRendering() }
+                if idleFrames > 40 {
+                    needsVisualUpdate = false
+                    pauseRendering()
+                }
             }
         }
 
@@ -309,6 +349,17 @@ struct RecordShelfView: UIViewRepresentable {
 
         func installGestures(on view: SCNView) {
             sceneView = view
+            if !observingLifecycle {
+                observingLifecycle = true
+                let center = NotificationCenter.default
+                center.addObserver(self, selector: #selector(suspendRendering),
+                                   name: UIApplication.willResignActiveNotification, object: nil)
+                center.addObserver(self, selector: #selector(suspendRendering),
+                                   name: UIApplication.didEnterBackgroundNotification, object: nil)
+                center.addObserver(self, selector: #selector(resumeRendering),
+                                   name: UIApplication.didBecomeActiveNotification, object: nil)
+            }
+            if needsVisualUpdate { wake() }
             let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
             view.addGestureRecognizer(tap)
 
@@ -324,7 +375,6 @@ struct RecordShelfView: UIViewRepresentable {
         }
 
         @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
-            wake()
             guard let view = gesture.view as? SCNView else { return }
             let point = gesture.location(in: view)
             for hit in view.hitTest(point, options: [:]) {
@@ -339,8 +389,11 @@ struct RecordShelfView: UIViewRepresentable {
                 }
             }
             // 点空白处收起展开的封面，回到书脊浏览状态。
-            expandedIndex = nil
-            pendingExpand = nil
+            if expandedIndex != nil || pendingExpand != nil {
+                expandedIndex = nil
+                pendingExpand = nil
+                wake()
+            }
         }
 
         @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
@@ -395,20 +448,33 @@ struct RecordShelfView: UIViewRepresentable {
 
         func sync(tracks: [Track], currentIndex: Int, artwork: PlatformImage?) {
             guard !tracks.isEmpty else {
-                if !albums.isEmpty {
+                if !trackIDs.isEmpty {
                     albumRoot.childNodes.forEach { $0.removeFromParentNode() }
                     albums = []
                     trackIDs = []
+                    syncedTracks = []
                     windowCenter = -1
+                    windowIsComplete = false
+                    didPosition = false
+                    expandedIndex = nil
+                    pendingExpand = nil
+                    layoutIndex = nil
+                    layoutMix = 0
+                    layoutVelocity = 0
+                    scrollVelocity = 0
+                    lastFocus = -1
+                    wake()
                 }
                 return
             }
+            var changed = false
             let center = min(max(currentIndex, 0), tracks.count - 1)
             let ids = tracks.map(\.id)
             // 保存整张列表：滑动时按可见位置平移节点窗口，不会只停在最初的几首。
             syncedTracks = tracks
 
             if !didPosition {
+                changed = true
                 didPosition = true
                 scroll = CGFloat(center)
                 targetScroll = CGFloat(center)
@@ -418,11 +484,19 @@ struct RecordShelfView: UIViewRepresentable {
                 expandedIndex = center
             }
             if ids != trackIDs {
+                changed = true
                 trackIDs = ids
                 windowCenter = -1
                 windowIsComplete = false
+                let last = tracks.count - 1
+                scroll = min(max(scroll, 0), CGFloat(last))
+                clampScroll()
+                if let expandedIndex, expandedIndex > last { self.expandedIndex = nil }
+                if let pendingExpand, pendingExpand > last { self.pendingExpand = nil }
+                if let layoutIndex, layoutIndex > last { self.layoutIndex = nil }
             }
             if center != lastCurrent {
+                changed = true
                 lastCurrent = center
                 targetScroll = CGFloat(center)
                 // 自动切歌或直接点另一首：旧的先缩回，再展开新的那一张。
@@ -443,7 +517,7 @@ struct RecordShelfView: UIViewRepresentable {
                 applyCover(artwork, for: tracks[center].id)
             }
             loadVisibleCovers(around: center, in: tracks)
-            wake()
+            if changed { wake() }
         }
 
         private func ensureWindow(around center: Int, tracks: [Track]) {
@@ -548,11 +622,15 @@ struct RecordShelfView: UIViewRepresentable {
         }
 
         private func applyCover(_ image: UIImage, for trackId: Int) {
+            guard coverCache[trackId] !== image else { return }
             coverCache[trackId] = image
+            var visible = false
             for album in albums where album.trackId == trackId {
                 album.front.diffuse.contents = image
                 album.back.diffuse.contents = image
+                visible = true
             }
+            if visible { wake() }
         }
 
         private static func seed(for title: String) -> Int {
@@ -594,14 +672,14 @@ struct RecordShelfView: UIViewRepresentable {
                                          end: CGPoint(x: size.width, y: 0),
                                          options: [])
                 }
-                // 竖排：把坐标系转成沿书脊从下往上阅读，再从底部向中间居中。
+                // UIKit 纹理坐标中顺时针旋转，书脊文字从上往下阅读。
                 g.translateBy(x: size.width / 2, y: size.height / 2)
-                g.rotate(by: -CGFloat.pi / 2)
+                g.rotate(by: CGFloat.pi / 2)
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.alignment = .center
                 paragraph.lineBreakMode = .byTruncatingTail
                 let attributes: [NSAttributedString.Key: Any] = [
-                    .font: UIFont.systemFont(ofSize: 34, weight: .semibold),
+                    .font: UIFont.systemFont(ofSize: 34, weight: .regular),
                     .foregroundColor: UIColor.white.withAlphaComponent(0.95),
                     .paragraphStyle: paragraph,
                 ]

@@ -9,6 +9,7 @@ struct ArtistDetailView: View {
     @State private var epsAndSingles: [AlbumSummary] = []
     @State private var similar: [ArtistSummary] = []
     @State private var isFollowed = false
+    @State private var isUpdatingFollow = false
     @State private var isLoading = true
     @State private var errorMessage: String?
 
@@ -135,7 +136,10 @@ struct ArtistDetailView: View {
             let response = try await NeteaseAPI.artist(id: artistID)
             artist = response.artist
             hotSongs = response.hotSongs
-            isFollowed = response.artist.followed
+            if account.isLoggedIn {
+                await account.refreshSublists()
+            }
+            isFollowed = response.artist.followed || account.likedArtists.contains { $0.id == artistID }
             isLoading = false
 
             if let result = try? await NeteaseAPI.artistAlbums(id: artistID, limit: 60) {
@@ -200,13 +204,10 @@ struct ArtistDetailView: View {
                     Button {
                         toggleFollow()
                     } label: {
-                        Image(systemName: isFollowed ? "checkmark" : "plus")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(isFollowed ? Theme.accent : .primary)
-                            .frame(width: 38, height: 38)
-                            .background(.primary.opacity(0.06), in: Circle())
+                        followLabel
                     }
                     .buttonStyle(.pressable)
+                    .disabled(isLoading || isUpdatingFollow)
                 }
             }
         }
@@ -258,14 +259,10 @@ struct ArtistDetailView: View {
                         Button {
                             toggleFollow()
                         } label: {
-                            Label(isFollowed ? String(localized: "已关注") : String(localized: "关注"),
-                                  systemImage: isFollowed ? "checkmark" : "plus")
-                                .font(.system(size: 13, weight: .medium))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(.primary.opacity(0.06), in: Capsule())
+                            followLabel
                         }
                         .buttonStyle(.pressable)
+                        .disabled(isLoading || isUpdatingFollow)
                     }
                 }
             }
@@ -284,15 +281,30 @@ struct ArtistDetailView: View {
         .buttonStyle(.interactiveCard)
     }
 
+    private var followLabel: some View {
+        Label(isFollowed ? String(localized: "已关注") : String(localized: "关注"),
+              systemImage: isFollowed ? "checkmark" : "plus")
+            .font(.system(size: 13, weight: .medium))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.primary.opacity(0.06), in: Capsule())
+    }
+
     private func toggleFollow() {
-        Task {
+        guard account.isLoggedIn, !isLoading, !isUpdatingFollow else { return }
+        let targetFollowed = !isFollowed
+        isUpdatingFollow = true
+        Task { @MainActor in
+            defer { isUpdatingFollow = false }
             do {
-                try await NeteaseAPI.subscribeArtist(id: artistID, subscribe: !isFollowed)
-                isFollowed.toggle()
-                ToastCenter.shared.show(isFollowed ? String(localized: "已关注歌手") : String(localized: "已取消关注"))
+                try await NeteaseAPI.subscribeArtist(id: artistID, subscribe: targetFollowed)
             } catch {
                 ToastCenter.shared.show(error.localizedDescription)
+                return
             }
+            isFollowed = targetFollowed
+            ToastCenter.shared.show(targetFollowed ? String(localized: "已关注歌手") : String(localized: "已取消关注"))
+            await account.refreshSublists()
         }
     }
 

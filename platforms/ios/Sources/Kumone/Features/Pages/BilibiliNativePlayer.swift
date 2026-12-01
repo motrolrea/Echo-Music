@@ -1456,7 +1456,12 @@ final class BiliDanmakuUIView: UIView {
         backgroundColor = .clear
         clipsToBounds = true
         readSettings()
+        NotificationCenter.default.addObserver(self, selector: #selector(stop), name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(stop), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(start), name: UIApplication.didBecomeActiveNotification, object: nil)
     }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -1496,15 +1501,18 @@ final class BiliDanmakuUIView: UIView {
         if window != nil, bounds.width > 0, bounds.height > 0 { start() }
     }
 
-    func start() {
-        guard displayLink == nil else { return }
+    @objc func start() {
+        guard displayLink == nil, window != nil, bounds.width > 1, bounds.height > 1,
+              UIApplication.shared.applicationState == .active else { return }
+        lastHostTime = 0
         let link = CADisplayLink(target: Proxy(self), selector: #selector(Proxy.tick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
 
-    func stop() {
+    @objc func stop() {
+        lastHostTime = 0
         displayLink?.invalidate()
         displayLink = nil
     }
