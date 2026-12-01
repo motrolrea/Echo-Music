@@ -46,6 +46,7 @@ struct NowPlayingView: View {
     #endif
 
     @State private var artworkImage: PlatformImage?
+    @State private var artworkPlaybackKey: String?
     @State private var colors: ArtworkColors = .fallback
     @State private var activeIndex: Int?
     @State private var isUserScrolling = false
@@ -111,7 +112,7 @@ struct NowPlayingView: View {
             // stretch the ZStack and push the corner overlays off-screen.
             .frame(width: geo.size.width, height: geo.size.height)
             .overlay(alignment: .topLeading) {
-                if !embedded, showsClassicChrome(isCompact: isCompact) {
+                if !embedded, showsClassicChrome(isCompact: isCompact) || settings.nowPlayingMode == .shelf {
                     Button {
                         close()
                     } label: {
@@ -176,6 +177,8 @@ struct NowPlayingView: View {
         // close button included — a toolbar's height down from the window top.
         // iOS keeps its safe area: there the inset is the status bar / notch.
         .ignoresSafeArea()
+        #else
+        .ignoresSafeArea(.container, edges: settings.nowPlayingMode == .shelf ? .horizontal : [])
         #endif
         // 嵌入 iPad 右栏时不强制整窗深色，否则左侧功能栏会跟着一起变暗。
         .preferredColorScheme(embedded ? nil : .dark)
@@ -391,6 +394,7 @@ struct NowPlayingView: View {
 
     private func loadArtwork() async {
         artworkImage = nil
+        artworkPlaybackKey = nil
         colors = .fallback
         guard let track = player.currentTrack else {
             return
@@ -422,6 +426,7 @@ struct NowPlayingView: View {
                 return UIImage(cgImage: cropped, scale: s, orientation: loaded.imageOrientation)
             }()
             artworkImage = image
+            artworkPlaybackKey = playbackKey
             colors = ArtworkPalette.extract(from: image, cacheKey: urlString)
         }
     }
@@ -830,11 +835,75 @@ struct NowPlayingView: View {
     }
 
     private func shelfLandscapeLayout(size: CGSize) -> some View {
+        let showsSideLyrics = shelfIsPad && fillsWindow && size.width > size.height
+        let sideWidth = showsSideLyrics ? size.width * 0.49 : 0
+        return HStack(spacing: 0) {
+            shelfMainLayout(size: CGSize(width: size.width - sideWidth, height: size.height),
+                            showsSideLyrics: showsSideLyrics)
+            shelfSideLyrics
+                .frame(width: sideWidth, height: size.height)
+                .opacity(showsSideLyrics ? 1 : 0)
+                .offset(x: showsSideLyrics ? 0 : size.width * 0.09,
+                        y: showsSideLyrics ? 0 : size.height * 0.12)
+                .clipped()
+                .allowsHitTesting(showsSideLyrics)
+        }
+        .frame(width: size.width, height: size.height)
+        .animation(.timingCurve(0.22, 0.8, 0.3, 1, duration: 0.66), value: showsSideLyrics)
+        .task(id: shelfFocusTrack?.id) {
+            await loadShelfFocusLyrics()
+        }
+    }
+
+    private var shelfSideLyrics: some View {
+        let isCurrent = shelfFocusTrack?.id == player.currentTrack?.id
+        let lines = isCurrent ? (player.lyrics?.lines ?? []).map(\.text)
+            : (shelfFocusTrack.flatMap { shelfFocusLyrics[$0.id] } ?? [])
+        let active = isCurrent ? (lyricsCursor.activeIndex ?? 0) : 0
+        return GeometryReader { geo in
+            ScrollViewReader { scroll in
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if lines.isEmpty {
+                            Text(shelfFocusTrack.flatMap { shelfFocusLyrics[$0.id] } == nil && !isCurrent
+                                 ? "歌词加载中" : "暂无歌词")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(lines.indices, id: \.self) { index in
+                                Text(lines[index])
+                                    .font(.system(size: index == active ? 28.5 : 18,
+                                                  weight: index == active ? .semibold : .regular))
+                                    .foregroundStyle(Color.primary.opacity(index == active ? 1 : 0.4))
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+                                    .id(index)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 36)
+                    .padding(.top, geo.size.height * 0.36)
+                    .padding(.bottom, geo.size.height * 0.58)
+                }
+                .onChange(of: active) { index in
+                    withAnimation(.timingCurve(0.22, 0.8, 0.3, 1, duration: 0.6)) {
+                        scroll.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.42))
+                    }
+                }
+                .onChange(of: lines) { _ in
+                    scroll.scrollTo(active, anchor: UnitPoint(x: 0.5, y: 0.42))
+                }
+                .onAppear { scroll.scrollTo(active, anchor: UnitPoint(x: 0.5, y: 0.42)) }
+            }
+        }
+    }
+
+    private func shelfMainLayout(size: CGSize, showsSideLyrics: Bool) -> some View {
         let vocal = settings.vocalSeparationEnabled
-        let landscape = size.width > size.height
+        let landscape = showsSideLyrics || size.width > size.height
         let phonePortrait = !shelfIsPad && !landscape
-        let controlsHeight: CGFloat = vocal ? (landscape ? 108 : 150) : (landscape ? 86 : 102)
-        let lyricsHeight: CGFloat = shelfIsPad ? 108 : (landscape ? 66 : 88)
+        let controlsHeight: CGFloat = vocal ? (landscape ? 108 : 146) : (landscape ? 86 : 98)
+        let lyricsHeight: CGFloat = shelfIsPad ? 108 : 74
         // 全屏时左上角有展开/关闭按钮，标题左右都要避开。
         let headerInset: CGFloat = (embedded && !fillsWindow) ? 28 : 78
         return VStack(spacing: 2) {
@@ -845,7 +914,7 @@ struct NowPlayingView: View {
             RecordShelfView(
                 tracks: player.activeQueue,
                 currentIndex: player.currentIndex,
-                currentArtwork: artworkImage,
+                currentArtwork: artworkPlaybackKey == player.currentTrack?.playbackKey ? artworkImage : nil,
                 wide: shelfIsPad && fillsWindow,
                 landscape: size.width > size.height,
                 isPad: shelfIsPad,
@@ -858,9 +927,10 @@ struct NowPlayingView: View {
             .clipped()
 
             shelfLyricsPreview
-                .frame(height: lyricsHeight, alignment: .top)
-                // 歌词贴着唱片架，离下面的进度条留出呼吸空间。
-                .padding(.bottom, 13)
+                .frame(height: showsSideLyrics ? 0 : lyricsHeight, alignment: .top)
+                .opacity(showsSideLyrics ? 0 : 1)
+                .clipped()
+                .padding(.bottom, showsSideLyrics ? 0 : 17)
 
             VStack(spacing: landscape ? 6 : 10) {
                 NowPlayingScrubber(onShowQuality: nil)
@@ -896,9 +966,6 @@ struct NowPlayingView: View {
         .padding(.bottom, 6)
         .frame(width: size.width, height: size.height, alignment: .top)
         .clipped()
-        .task(id: shelfFocusTrack?.id) {
-            await loadShelfFocusLyrics()
-        }
     }
 
     /// 聚焦到非当前播放曲目时，单独拉一份歌词做预览（只展示，不播放）。
@@ -909,14 +976,20 @@ struct NowPlayingView: View {
               !shelfFocusLoading.contains(track.id) else { return }
         shelfFocusLoading.insert(track.id)
         defer { shelfFocusLoading.remove(track.id) }
-        guard let native = try? await LXCatalogService.nativeLyrics(for: track) else {
-            shelfFocusLyrics[track.id] = []
-            return
+        let source = (track.source ?? track.sourceMetadata["source"] ?? "").lowercased()
+        var parsed: ParsedLyrics?
+        if source.isEmpty || ["wy", "netease", "163"].contains(source),
+           let response = try? await NeteaseAPI.lyric(id: track.id) {
+            parsed = LyricsParser.parse(response)
         }
-        let parsed = LyricsParser.parseLX(lyric: native.lyric,
+        if parsed?.isEmpty != false,
+           let native = try? await LXCatalogService.nativeLyrics(for: track) {
+            parsed = LyricsParser.parseLX(lyric: native.lyric,
                                           tlyric: native.tlyric,
                                           rlyric: native.rlyric,
                                           lxlyric: native.lxlyric)
+        }
+        guard !Task.isCancelled, let parsed else { return }
         shelfFocusLyrics[track.id] = parsed.lines
             .map { $0.text.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
@@ -933,35 +1006,26 @@ struct NowPlayingView: View {
         }()
         let active = isCurrent ? (lyricsCursor.activeIndex ?? 0) : 0
         let loading = !isCurrent && (focusTrack.map { shelfFocusLyrics[$0.id] == nil } ?? false)
-        let bigSize: CGFloat = shelfIsPad ? 20 : 17
-        let smallSize: CGFloat = shelfIsPad ? 15 : 13
+        let bigSize: CGFloat = shelfIsPad ? 20 : 16
+        let smallSize: CGFloat = shelfIsPad ? 15 : 12
         return VStack(spacing: 4) {
-            if lines.isEmpty {
-                Text(loading ? "歌词加载中" : "暂无歌词")
-                    .font(.system(size: smallSize))
-                    .foregroundStyle(.secondary)
+            ForEach(-1...1, id: \.self) { offset in
+                let index = active + offset
+                let text = lines.isEmpty
+                    ? (offset == 0 ? (loading ? "歌词加载中" : "暂无歌词") : " ")
+                    : (lines.indices.contains(index) ? lines[index] : " ")
+                Text(text)
+                    .font(.system(size: offset == 0 && !lines.isEmpty ? bigSize : smallSize,
+                                  weight: offset == 0 && !lines.isEmpty ? .semibold : .regular))
+                    .foregroundStyle(offset == 0 && !lines.isEmpty ? Color.primary : Color.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity)
-            } else {
-                ForEach(-1...1, id: \.self) { offset in
-                    let index = active + offset
-                    if lines.indices.contains(index) {
-                        Text(lines[index])
-                            .font(.system(size: offset == 0 ? bigSize : smallSize,
-                                          weight: offset == 0 ? .semibold : .regular))
-                            .foregroundStyle(offset == 0 ? Color.primary : Color.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .frame(maxWidth: .infinity)
-                    } else {
-                        Text(" ")
-                            .font(.system(size: offset == 0 ? bigSize : smallSize))
-                            .frame(maxWidth: .infinity)
-                    }
-                }
+                    .frame(height: shelfIsPad ? 26 : 21)
             }
         }
-        .padding(.horizontal, 40)
-        .animation(.easeInOut(duration: 0.25), value: active)
+        .padding(.horizontal, shelfIsPad ? 40 : 16)
+        .offset(y: shelfIsPad ? 0 : 1.5)
     }
 
     private var shelfTransportControls: some View {
@@ -1031,7 +1095,7 @@ struct NowPlayingView: View {
             RecordShelfView(
                 tracks: player.activeQueue,
                 currentIndex: player.currentIndex,
-                currentArtwork: artworkImage,
+                currentArtwork: artworkPlaybackKey == player.currentTrack?.playbackKey ? artworkImage : nil,
                 wide: shelfIsPad && fillsWindow,
                 landscape: size.width > size.height,
                 isPad: shelfIsPad,
@@ -4287,6 +4351,7 @@ private struct PlayerMarqueeText: View {
     var uiFont: UIFont = .boldSystemFont(ofSize: 21)
     /// Title rows keep the VIP badge beside the name instead of the row edge.
     var fillsWidth = true
+    @State private var scrollStartedAt = Date()
 
     init(
         _ text: String,
@@ -4318,12 +4383,12 @@ private struct PlayerMarqueeText: View {
                 ZStack(alignment: .leading) {
                     if overflows {
                         TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-                            let gap = max(28, width * 0.28)
+                            let gap = max(72, width * 0.5)
                             let travel = needed + gap
                             let duration = max(4.0, Double(travel) / 32)
-                            let phase = timeline.date.timeIntervalSinceReferenceDate
-                                .truncatingRemainder(dividingBy: duration)
-                            let shift = CGFloat(phase / duration) * travel
+                            let phase = max(0, timeline.date.timeIntervalSince(scrollStartedAt))
+                                .truncatingRemainder(dividingBy: duration + 1.5)
+                            let shift = CGFloat(max(0, phase - 1.5) / duration) * travel
                             HStack(spacing: gap) {
                                 marqueeLabel
                                 marqueeLabel
@@ -4337,6 +4402,9 @@ private struct PlayerMarqueeText: View {
                 }
                 .frame(width: width, height: geo.size.height, alignment: .leading)
                 .clipped()
+                .onAppear { scrollStartedAt = Date() }
+                .onChange(of: text) { _ in scrollStartedAt = Date() }
+                .onChange(of: width) { _ in scrollStartedAt = Date() }
             }
             .frame(maxWidth: .infinity)
             .frame(height: ceil(uiFont.lineHeight))

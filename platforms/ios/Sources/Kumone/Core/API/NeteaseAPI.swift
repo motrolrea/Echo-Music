@@ -1002,7 +1002,7 @@ enum NeteaseAPI {
 
     static func subscribeArtist(id: Int, subscribe: Bool) async throws {
         _ = try await weapi(CodeOnly.self, "/artist/\(subscribe ? "sub" : "unsub")",
-                            ["artistId": id, "artistIds": "[\(id)]"])
+                            ["artistId": id, "artistIds": "[\(id),\(id)]"])
     }
 
     struct ToplistArtistResponse: Decodable {

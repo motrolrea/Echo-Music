@@ -606,19 +606,18 @@ struct HomeView: View {
         lxChartCovers = [:]
     }
 
-    /// Identifies the announcement being shown (the remote text, or a fixed key for the built-in one).
     private var announcementKey: String {
         #if os(iOS)
-        if remoteControl.announcementEnabled, !remoteControl.announcementText.isEmpty {
-            return remoteControl.announcementText
+        if remoteControl.announcementEnabled {
+            return remoteControl.announcementText.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         #endif
-        return "builtin"
+        return ""
     }
 
     @ViewBuilder
     private var communityAnnouncement: some View {
-        if dismissedAnnouncement != announcementKey {
+        if !announcementKey.isEmpty, dismissedAnnouncement != announcementKey {
             ZStack(alignment: .topTrailing) {
                 announcementCard
                 Button {
@@ -646,55 +645,8 @@ struct HomeView: View {
             RemoteAnnouncementCard(text: remoteControl.announcementText,
                                    imageURL: remoteControl.announcementImageURL,
                                    colorHex: remoteControl.announcementTextColorHex)
-        } else {
-            staticAnnouncement
         }
-        #else
-        staticAnnouncement
         #endif
-    }
-
-    private var staticAnnouncement: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "megaphone.fill")
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 42, height: 42)
-                .background(Theme.accentGradient, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("公告")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Theme.accent)
-                Text("Echo Music QQ 群：945130957")
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Text("欢迎加入交流群，反馈问题和获取更新通知")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-
-            Spacer(minLength: 8)
-            Image(systemName: "person.3.fill")
-                .font(.title3)
-                .foregroundStyle(Theme.accent.opacity(0.75))
-                .accessibilityHidden(true)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .mouMaterialBackground(.thinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Theme.accent.opacity(0.16), lineWidth: 1)
-        }
-        .padding(.horizontal, Theme.Layout.contentInset)
-        .padding(.top, 8)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("公告：Echo Music QQ 群 945130957，欢迎加入交流群，反馈问题和获取更新通知")
     }
     private var lxLoadedBody: some View {
         LazyVStack(alignment: .leading, spacing: 10) {

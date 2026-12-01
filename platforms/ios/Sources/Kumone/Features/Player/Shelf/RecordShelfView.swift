@@ -78,8 +78,6 @@ struct RecordShelfView: UIViewRepresentable {
         private var lastCurrent = -1
         private var lastFocus = -1
         private var windowCenter = -1
-        /// 列表较短时一次性铺满全部唱片，滑动不必重建节点。
-        private var windowIsComplete = false
         private var didPosition = false
         /// 上次请求封面的锚点，滑到新位置时补拉附近封面。
         private var coverAnchor = -1000
@@ -246,11 +244,8 @@ struct RecordShelfView: UIViewRepresentable {
 
             // 滑动浏览时按可见位置平移节点窗口：整张列表都能翻到，
             // 同时只保留有限个 3D 节点。
-            let anchor = expandedIndex ?? Int(scroll.rounded())
-            if !windowIsComplete, !syncedTracks.isEmpty, abs(anchor - windowCenter) > 5 {
-                windowCenter = anchor
-                rebuild(around: anchor, tracks: syncedTracks)
-            }
+            let anchor = Int(scroll.rounded())
+            ensureWindow(around: anchor, tracks: syncedTracks)
             // 滑动或切歌后补拉新进入视野的封面，避免后面的唱片一直是空白的。
             if abs(anchor - coverAnchor) >= 2 {
                 coverAnchor = anchor
@@ -454,7 +449,7 @@ struct RecordShelfView: UIViewRepresentable {
                     trackIDs = []
                     syncedTracks = []
                     windowCenter = -1
-                    windowIsComplete = false
+                    coverAnchor = -1000
                     didPosition = false
                     expandedIndex = nil
                     pendingExpand = nil
@@ -487,7 +482,7 @@ struct RecordShelfView: UIViewRepresentable {
                 changed = true
                 trackIDs = ids
                 windowCenter = -1
-                windowIsComplete = false
+                coverAnchor = -1000
                 let last = tracks.count - 1
                 scroll = min(max(scroll, 0), CGFloat(last))
                 clampScroll()
@@ -516,30 +511,37 @@ struct RecordShelfView: UIViewRepresentable {
             if let artwork {
                 applyCover(artwork, for: tracks[center].id)
             }
-            loadVisibleCovers(around: center, in: tracks)
+            loadVisibleCovers(around: Int(scroll.rounded()), in: tracks)
             if changed { wake() }
         }
 
         private func ensureWindow(around center: Int, tracks: [Track]) {
-            guard !tracks.isEmpty, !windowIsComplete else { return }
+            guard !tracks.isEmpty else { return }
             if windowCenter >= 0, abs(center - windowCenter) <= windowRadius / 2 { return }
             windowCenter = center
             rebuild(around: center, tracks: tracks)
         }
 
         private func rebuild(around center: Int, tracks: [Track]) {
-            albumRoot.childNodes.forEach { $0.removeFromParentNode() }
-            // 列表不长时直接铺满全部歌曲；很长的列表用滑动窗口控制节点数量。
-            let complete = tracks.count <= 80
-            windowIsComplete = complete
-            let lower = complete ? 0 : max(0, center - windowRadius)
-            let upper = complete ? tracks.count - 1 : min(tracks.count - 1, center + windowRadius)
+            // 窗口两侧预留半径的一半，平移前仍覆盖可见区域。
+            let retainedRadius = windowRadius + windowRadius / 2
+            let lower = max(0, center - retainedRadius)
+            let upper = min(tracks.count - 1, center + retainedRadius)
+            let existing = Dictionary(uniqueKeysWithValues: albums.map { ($0.index, $0) })
+            for album in albums where album.index < lower || album.index > upper
+                || tracks[album.index].id != album.trackId {
+                album.node.removeFromParentNode()
+            }
             guard lower <= upper else {
                 albums = []
                 return
             }
             albums = (lower...upper).map { queueIndex in
                 let track = tracks[queueIndex]
+                if let album = existing[queueIndex], album.trackId == track.id {
+                    apply(album)
+                    return album
+                }
                 let album = ShelfAlbum(index: queueIndex, trackId: track.id,
                                        size: albumSize, thickness: albumThickness)
                 album.spine.diffuse.contents = spineTexture(for: track)
@@ -591,14 +593,18 @@ struct RecordShelfView: UIViewRepresentable {
             // 展开时略微缩小，横屏里封面不会顶满画面。
             let shrink = albumScale * (1 - 0.05 * Float(album.mix))
             album.node.scale = SCNVector3(shrink, shrink, shrink * thicknessFactor)
-            album.node.opacity = CGFloat(abs(offset) > CGFloat(windowRadius) ? 0.15 : 1)
+            album.node.opacity = 1
+            album.node.isHidden = abs(offset) > CGFloat(windowRadius)
         }
 
         private func loadVisibleCovers(around center: Int, in tracks: [Track]) {
             let lower = max(0, center - windowRadius)
             let upper = min(tracks.count - 1, center + windowRadius)
             guard lower <= upper else { return }
-            for index in lower...upper {
+            let indices = (lower...upper).sorted {
+                abs($0 - center) < abs($1 - center)
+            }
+            for index in indices {
                 let track = tracks[index]
                 if coverCache[track.id] != nil || pendingCovers.contains(track.id) { continue }
                 guard let raw = track.album.picUrl, let url = raw.resizedImageURL(256) else { continue }

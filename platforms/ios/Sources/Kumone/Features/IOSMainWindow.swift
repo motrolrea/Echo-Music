@@ -11,6 +11,7 @@ public struct IOSMainWindow: View {
     @StateObject private var qqMusic = QQMusicSessionStore.shared
     @StateObject private var kugou = KugouSessionStore.shared
     @StateObject private var bilibili = BilibiliSessionStore.shared
+    @StateObject private var qishui = QishuiSessionStore.shared
     @StateObject private var toasts = ToastCenter.shared
     @StateObject private var startup = IOSStartupCoordinator.shared
     @StateObject private var backupStore = AppDataBackupManager.shared
@@ -235,7 +236,7 @@ public struct IOSMainWindow: View {
         }
         .animation(.easeInOut(duration: 0.28), value: padShelfActive)
         // 收起功能栏即进入全屏唱片区，宽度与版式一起做动画。
-        .animation(.easeInOut(duration: 0.28), value: padSidebarCollapsed)
+        .animation(padLayoutAnimation, value: padSidebarCollapsed)
         .fullScreenCover(isPresented: $showSearch) {
             searchPresentation
         }
@@ -274,17 +275,51 @@ public struct IOSMainWindow: View {
         }
     }
 
-    /// 左侧功能栏：对齐网页 three.js 原型的深色卡片样式（红色高亮、歌单分组）。
+    private var padLayoutAnimation: Animation {
+        .timingCurve(0.22, 0.8, 0.3, 1, duration: 0.62)
+    }
+
+    private var padHomePlatform: LXCatalogPlatform {
+        settings.homeRecommendationMode == .netease ? .wy : settings.homeRecommendationPlatform
+    }
+
+    private var padAvatarURL: URL? {
+        let avatar: String?
+        if bilibiliChrome {
+            avatar = bilibili.isLoggedIn ? bilibili.avatarURL : nil
+        } else {
+            switch padHomePlatform {
+            case .wy: avatar = account.isLoggedIn ? account.profile?.avatarUrl : nil
+            case .tx: avatar = qqMusic.isLoggedIn ? qqMusic.avatarURL : nil
+            case .kg: avatar = kugou.isLoggedIn ? kugou.avatarURL : nil
+            case .sd: avatar = qishui.isLoggedIn ? qishui.avatarURL : nil
+            default: avatar = nil
+            }
+        }
+        return avatar?.resizedImageURL(160)
+    }
+
+    private var padAvatarPlaceholder: some View {
+        Image(systemName: "person.fill")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(PadSidebarPalette.primaryText.opacity(0.85))
+            .frame(width: 30, height: 30)
+            .background(PadSidebarPalette.circle, in: Circle())
+    }
+
     private var padSidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                ZStack {
-                    Circle().fill(PadSidebarPalette.accent)
-                    Image(systemName: "music.note")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.white)
+                Group {
+                    if bilibiliChrome {
+                        BrandIconView(name: "BrandBilibili", contentMode: .fill)
+                    } else {
+                        PlatformGlyph(platform: padHomePlatform, contentMode: .fill)
+                    }
                 }
                 .frame(width: 32, height: 32)
+                .clipShape(Circle())
+                .accessibilityLabel(bilibiliChrome ? "哔哩哔哩" : padHomePlatform.displayName)
 
                 Spacer(minLength: 0)
 
@@ -294,11 +329,15 @@ public struct IOSMainWindow: View {
                     selectedTab = .profile
                     profilePath = NavigationPath()
                 } label: {
-                    Image(systemName: "person.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(PadSidebarPalette.primaryText.opacity(0.85))
+                    if let url = padAvatarURL {
+                        CachedAsyncImage(url: url) {
+                            padAvatarPlaceholder
+                        }
                         .frame(width: 30, height: 30)
-                        .background(PadSidebarPalette.circle, in: Circle())
+                        .clipShape(Circle())
+                    } else {
+                        padAvatarPlaceholder
+                    }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("我的")
@@ -309,7 +348,6 @@ public struct IOSMainWindow: View {
 
             padSidebarCard
         }
-        .environment(\.colorScheme, .dark)
     }
 
     private var padSidebarCard: some View {
@@ -337,7 +375,7 @@ public struct IOSMainWindow: View {
                     }
 
                     Rectangle()
-                        .fill(Color.white.opacity(0.07))
+                        .fill(PadSidebarPalette.separator)
                         .frame(height: 0.5)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 12)
@@ -393,7 +431,6 @@ public struct IOSMainWindow: View {
         .background(PadSidebarPalette.panel,
                     in: RoundedRectangle(cornerRadius: 26, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .environment(\.colorScheme, .dark)
     }
 
     /// 歌单栏里最多展示的已同步歌单数，再多就去「所有歌单」看。
@@ -415,7 +452,7 @@ public struct IOSMainWindow: View {
     private var padSidebarToggle: some View {
         Button {
             Haptics.tap()
-            withAnimation(.easeInOut(duration: 0.28)) {
+            withAnimation(padLayoutAnimation) {
                 padSidebarCollapsed.toggle()
             }
         } label: {
@@ -958,17 +995,17 @@ enum IOSTab: Hashable {
     case home, explore, search, playlists, profile, settings
 }
 
-/// iPad 左侧功能栏配色：取自网页 three.js 原型截图。
 private enum PadSidebarPalette {
-    static let window = Color(red: 10 / 255, green: 10 / 255, blue: 12 / 255)
-    static let panel = Color(red: 22 / 255, green: 22 / 255, blue: 24 / 255)
-    static let accent = Color(red: 229 / 255, green: 60 / 255, blue: 74 / 255)
-    static let accentFill = Color(red: 76 / 255, green: 38 / 255, blue: 44 / 255)
-    static let primaryText = Color(red: 245 / 255, green: 245 / 255, blue: 247 / 255)
-    static let secondaryText = Color(white: 1, opacity: 0.45)
-    static let circle = Color(red: 58 / 255, green: 58 / 255, blue: 62 / 255)
-    static let handle = Color(red: 32 / 255, green: 32 / 255, blue: 36 / 255)
-    static let handleIcon = Color(red: 182 / 255, green: 182 / 255, blue: 190 / 255)
+    static let window = Color(uiColor: .systemGroupedBackground)
+    static let panel = Color(uiColor: .secondarySystemGroupedBackground)
+    static var accent: Color { Theme.accent }
+    static var accentFill: Color { Theme.accent.opacity(0.14) }
+    static let primaryText = Color.primary
+    static let secondaryText = Color.secondary
+    static let circle = Color(uiColor: .tertiarySystemFill)
+    static let handle = Color(uiColor: .secondarySystemBackground)
+    static let handleIcon = Color.secondary
+    static let separator = Color(uiColor: .separator)
 }
 
 extension IOSMainWindow {
