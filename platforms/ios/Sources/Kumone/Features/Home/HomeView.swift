@@ -394,60 +394,62 @@ struct HomeView: View {
         .navigationTitle("推荐")
         #if os(iOS)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Menu {
-                    Section("首页推荐平台") {
-                        ForEach(homePlatforms) { platform in
-                            Button {
-                                selectHomePlatform(platform)
-                            } label: {
-                                HStack(spacing: 8) {
-                                    PlatformGlyph(platform: platform, contentMode: .fill)
-                                        .frame(width: 28, height: 28)
-                                        .clipShape(Circle())
-                                    Text(platform.displayName)
-                                    if isHomePlatform(platform) {
-                                        Image(systemName: "checkmark")
+            if UIDevice.current.userInterfaceIdiom != .pad {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Section("首页推荐平台") {
+                            ForEach(homePlatforms) { platform in
+                                Button {
+                                    selectHomePlatform(platform)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        PlatformGlyph(platform: platform, contentMode: .fill)
+                                            .frame(width: 28, height: 28)
+                                            .clipShape(Circle())
+                                        Text(platform.displayName)
+                                        if isHomePlatform(platform) {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                            if settings.bilibiliMode != .disabled {
+                                Button {
+                                    bilibiliActive = true
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        BrandIconView(name: "BrandBilibili", contentMode: .fill)
+                                            .frame(width: 28, height: 28)
+                                            .clipShape(Circle())
+                                        Text("哔哩哔哩")
                                     }
                                 }
                             }
                         }
-                        if settings.bilibiliMode != .disabled {
-                            Button {
-                                bilibiliActive = true
-                            } label: {
-                                HStack(spacing: 8) {
-                                    BrandIconView(name: "BrandBilibili", contentMode: .fill)
-                                        .frame(width: 28, height: 28)
-                                        .clipShape(Circle())
-                                    Text("哔哩哔哩")
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    HomePlatformBadge(platform: selectedHomePlatform)
-                }
-                .accessibilityLabel("当前首页平台：\(selectedHomePlatform.displayName)，点击切换")
-                .accessibilityHint("选择首页推荐平台或打开哔哩哔哩")
-            }
-            .echoCircleItem()
-            if selectedHomePlatform == .tx || selectedHomePlatform == .kg {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showPlatformAccount = true
                     } label: {
-                        platformAccountMark
+                        HomePlatformBadge(platform: selectedHomePlatform)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(selectedHomePlatform.displayName)账号")
+                    .accessibilityLabel("当前首页平台：\(selectedHomePlatform.displayName)，点击切换")
+                    .accessibilityHint("选择首页推荐平台或打开哔哩哔哩")
+                }
+                .echoCircleItem()
+                if selectedHomePlatform == .tx || selectedHomePlatform == .kg {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            showPlatformAccount = true
+                        } label: {
+                            platformAccountMark
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(selectedHomePlatform.displayName)账号")
+                    }
+                    .echoCircleItem()
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    EchoAvatarButton()
                 }
                 .echoCircleItem()
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                EchoAvatarButton()
-            }
-            .echoCircleItem()
         }
         #endif
         .task(id: homeTaskID) {
@@ -653,8 +655,11 @@ struct HomeView: View {
 #if os(macOS)
             homePlatformPicker
 #endif
+            if model.activePlatform == .wy {
+                featureCards
+            }
             #if os(iOS)
-            if platformSignedIn {
+            if model.activePlatform != .wy && platformSignedIn {
                 NavigationLink(value: Destination.daily) {
                     FeatureCard(
                         title: "每日推荐",

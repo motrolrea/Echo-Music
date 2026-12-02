@@ -44,9 +44,9 @@ final class WorkoutLocationTracker: NSObject, ObservableObject, CLLocationManage
         lastAccepted = nil
     }
 
-    /// 丢掉室内乱跳和瞬移点。精度放宽到 100 米，但两点之间的速度不合理就不画。
+    /// 丢掉精度超过 35 米的定位点，并过滤室内乱跳和速度不合理的瞬移点。
     static func shouldAccept(_ location: CLLocation, after previous: CLLocation?) -> Bool {
-        guard location.horizontalAccuracy >= 0, location.horizontalAccuracy <= 100 else { return false }
+        guard location.horizontalAccuracy >= 0, location.horizontalAccuracy <= 35 else { return false }
         guard let previous else { return true }
         let meters = location.distance(from: previous)
         let seconds = location.timestamp.timeIntervalSince(previous.timestamp)
@@ -72,7 +72,12 @@ final class WorkoutLocationTracker: NSObject, ObservableObject, CLLocationManage
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard wantsUpdates else { return }
+        let now = Date()
         for location in locations {
+            // 拒绝超过 15 秒的缓存定位，以及超前当前时间超过 5 秒的定位。
+            let age = now.timeIntervalSince(location.timestamp)
+            guard age >= -5, age <= 15 else { continue }
             guard Self.shouldAccept(location, after: lastAccepted) else { continue }
             lastAccepted = location
             route.append(location.coordinate)

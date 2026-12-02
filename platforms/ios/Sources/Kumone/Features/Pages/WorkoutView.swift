@@ -540,7 +540,7 @@ private struct WorkoutLiveMap: View {
         }
         .mapStyle(.standard(elevation: .flat))
         .onAppear { followLatest() }
-        .onChange(of: route.count) { _, _ in followLatest() }
+        .onChange(of: route.last.map { [$0.latitude, $0.longitude] } ?? []) { _, _ in followLatest() }
     }
 
     private func followLatest() {
@@ -571,7 +571,7 @@ private struct WorkoutLiveMapLegacy: View {
     var body: some View {
         Map(coordinateRegion: $region, interactionModes: [])
             .onAppear { followLatest() }
-            .onChange(of: route.count) { _ in followLatest() }
+            .onChange(of: route.last.map { [$0.latitude, $0.longitude] } ?? []) { _ in followLatest() }
     }
 
     private func followLatest() {

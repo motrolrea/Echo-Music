@@ -576,7 +576,13 @@ struct NowPlayingView: View {
         let artworkLimit = min(size.width * config.artworkFraction,
                                size.height * (full ? 0.56 : 0.50))
         let artworkCap = config.artworkCap * (full ? 1.2 : 1)
-        let artworkSize = max(config.artworkMin, min(artworkCap, artworkLimit))
+        let artworkSize: CGFloat
+        switch style {
+        case .minimal, .amll:
+            artworkSize = max(120, min(340, size.width * 0.32, size.height - 300))
+        case .immersive, .vinyl:
+            artworkSize = max(config.artworkMin, min(artworkCap, artworkLimit))
+        }
         let columnSpacing: CGFloat = full ? 36 : 22
         let controlsWidth: CGFloat = full ? 560 : 420
 
@@ -647,7 +653,7 @@ struct NowPlayingView: View {
         case .immersive:
             IOSImmersiveLyricsColumn()
         case .minimal:
-            IOSMinimalLyricsColumn {
+            IOSMinimalLyricsColumn(fontSize: 26, inactiveFontSize: 24) {
                 showLyricsOnMobile = false
             }
         case .amll, .vinyl:
@@ -1359,7 +1365,10 @@ struct NowPlayingView: View {
                     .opacity(showLyricsOnMobile ? 0 : 1)
                     .allowsHitTesting(!showLyricsOnMobile)
 
-                IOSMinimalLyricsColumn {
+                IOSMinimalLyricsColumn(
+                    fontSize: shelfIsPad ? 26 : 17,
+                    inactiveFontSize: shelfIsPad ? 24 : 16
+                ) {
                     showLyricsOnMobile = false
                 }
                 .opacity(showLyricsOnMobile ? 1 : 0)
@@ -3128,6 +3137,8 @@ private struct IOSMinimalLyricsColumn: View {
     @ObservedObject private var lyricsCursor = PlayerService.shared.lyricsCursor
     @EnvironmentObject private var settings: SettingsManager
 
+    var fontSize: CGFloat = 17
+    var inactiveFontSize: CGFloat = 16
     let onClose: () -> Void
 
     @State private var activeIndex: Int?
@@ -3418,11 +3429,11 @@ private struct IOSMinimalLyricsColumn: View {
             VStack(alignment: .leading, spacing: 3) {
                 LyricMainText(
                     line: line, isActive: isActive,
-                    font: .system(size: 17, weight: .bold),
+                    font: .system(size: fontSize, weight: .bold),
                     verbatim: settings.verbatimLyrics
                 )
                     .fixedSize(horizontal: false, vertical: true)
-                    .scaleEffect(isActive ? 1 : 16.0 / 17.0, anchor: .leading)
+                    .scaleEffect(isActive ? 1 : inactiveFontSize / fontSize, anchor: .leading)
                 LyricSupplementalText(line: line, isActive: isActive)
             }
             .multilineTextAlignment(.leading)
