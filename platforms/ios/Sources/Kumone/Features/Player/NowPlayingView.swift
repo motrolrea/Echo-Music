@@ -304,7 +304,7 @@ struct NowPlayingView: View {
         activeIndex = index
         guard let index else { return }
         DispatchQueue.main.async {
-            proxy.scrollTo(index, anchor: .center)
+            proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.36))
         }
     }
 
@@ -855,7 +855,7 @@ struct NowPlayingView: View {
                 .allowsHitTesting(showsSideLyrics)
         }
         .frame(width: size.width, height: size.height)
-        .animation(.timingCurve(0.22, 0.8, 0.3, 1, duration: 0.66), value: showsSideLyrics)
+        .animation(.timingCurve(0.22, 0.8, 0.3, 1, duration: 0.62), value: showsSideLyrics)
         .task(id: shelfFocusTrack?.id) {
             await loadShelfFocusLyrics()
         }
@@ -883,6 +883,11 @@ struct NowPlayingView: View {
                                     .lineLimit(2)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+                                    .visualEffect { content, row in
+                                        let frame = row.frame(in: .named("shelfSideLyrics"))
+                                        let edge = min(frame.midY, geo.size.height - frame.midY)
+                                        return content.blur(radius: min(1, max(0, 1 - edge / 72)) * 3)
+                                    }
                                     .id(index)
                             }
                         }
@@ -891,8 +896,17 @@ struct NowPlayingView: View {
                     .padding(.top, geo.size.height * 0.36)
                     .padding(.bottom, geo.size.height * 0.58)
                 }
+                .coordinateSpace(name: "shelfSideLyrics")
+                .mask {
+                    LinearGradient(stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .black, location: 0.12),
+                        .init(color: .black, location: 0.88),
+                        .init(color: .clear, location: 1)
+                    ], startPoint: .top, endPoint: .bottom)
+                }
                 .onChange(of: active) { index in
-                    withAnimation(.timingCurve(0.22, 0.8, 0.3, 1, duration: 0.6)) {
+                    withAnimation(.timingCurve(0.22, 0.8, 0.3, 1, duration: 0.62)) {
                         scroll.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.42))
                     }
                 }
@@ -909,13 +923,14 @@ struct NowPlayingView: View {
         let landscape = showsSideLyrics || size.width > size.height
         let phonePortrait = !shelfIsPad && !landscape
         let controlsHeight: CGFloat = vocal ? (landscape ? 108 : 146) : (landscape ? 86 : 98)
-        let lyricsHeight: CGFloat = shelfIsPad ? 108 : 74
+        let lyricsHeight: CGFloat = shelfIsPad ? 108 : (landscape ? 69.5 : 74)
         // 全屏时左上角有展开/关闭按钮，标题左右都要避开。
         let headerInset: CGFloat = (embedded && !fillsWindow) ? 28 : 78
         return VStack(spacing: 2) {
             shelfTrackHeader
                 .padding(.horizontal, headerInset)
                 .padding(.top, 6)
+                .offset(y: shelfIsPad ? 8 : 0)
 
             RecordShelfView(
                 tracks: player.activeQueue,
@@ -930,13 +945,22 @@ struct NowPlayingView: View {
                 }
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .mask {
+                LinearGradient(stops: [
+                    .init(color: shelfIsPad ? .clear : .black, location: 0),
+                    .init(color: .black, location: 0.08),
+                    .init(color: .black, location: 0.92),
+                    .init(color: shelfIsPad ? .clear : .black, location: 1)
+                ], startPoint: .leading, endPoint: .trailing)
+            }
+            .padding(.horizontal, !shelfIsPad && landscape ? -18 : 0)
             .clipped()
 
-            shelfLyricsPreview
+            shelfLyricsPreview(landscape: landscape)
                 .frame(height: showsSideLyrics ? 0 : lyricsHeight, alignment: .top)
                 .opacity(showsSideLyrics ? 0 : 1)
                 .clipped()
-                .padding(.bottom, showsSideLyrics ? 0 : (shelfIsPad ? 17 : 10))
+                .padding(.bottom, showsSideLyrics ? 0 : (shelfIsPad ? 17 : (landscape ? 5 : 10)))
 
             VStack(spacing: landscape ? 6 : 10) {
                 NowPlayingScrubber(onShowQuality: nil)
@@ -951,6 +975,7 @@ struct NowPlayingView: View {
                         Spacer(minLength: 8)
                         shelfQualityButton(compact: false)
                     }
+                    .codaLyricsContent()
                     .padding(.horizontal, 24)
                 } else {
                     shelfTransportControls
@@ -1002,7 +1027,7 @@ struct NowPlayingView: View {
     }
 
     /// 唱片架下方的歌词预览：上一句 / 当前句 / 下一句，跟随聚焦的唱片。
-    private var shelfLyricsPreview: some View {
+    private func shelfLyricsPreview(landscape: Bool) -> some View {
         let focusTrack = shelfFocusTrack
         let isCurrent = focusTrack?.id == player.currentTrack?.id
         let lines: [String] = {
@@ -1012,18 +1037,27 @@ struct NowPlayingView: View {
         }()
         let active = isCurrent ? (lyricsCursor.activeIndex ?? 0) : 0
         let loading = !isCurrent && (focusTrack.map { shelfFocusLyrics[$0.id] == nil } ?? false)
-        let bigSize: CGFloat = shelfIsPad ? 20 : 16
-        let smallSize: CGFloat = shelfIsPad ? 15 : 12
-        return VStack(spacing: shelfIsPad ? 4 : 3) {
+        let bigSize: CGFloat = shelfIsPad ? 20 : (landscape ? 15 : 16)
+        let smallSize: CGFloat = shelfIsPad ? 15 : (landscape ? 11 : 12)
+        return VStack(spacing: shelfIsPad ? 4 : (landscape ? 2.5 : 3)) {
             ForEach(-1...1, id: \.self) { offset in
                 let index = active + offset
                 let text = lines.isEmpty
                     ? (offset == 0 ? (loading ? "歌词加载中" : "暂无歌词") : " ")
                     : (lines.indices.contains(index) ? lines[index] : " ")
-                Text(text)
-                    .font(.system(size: offset == 0 && !lines.isEmpty ? bigSize : smallSize,
-                                  weight: offset == 0 && !lines.isEmpty ? .semibold : .regular))
-                    .foregroundStyle(offset == 0 && !lines.isEmpty ? Color.primary : Color.secondary)
+                Group {
+                    if isCurrent, let lyricLines = player.lyrics?.lines, lyricLines.indices.contains(index) {
+                        let line = lyricLines[index]
+                        KaraokeLyricLine(line: line,
+                            words: settings.verbatimLyrics && line.hasVerbatimTimings ? (line.words ?? []) : [],
+                            size: (offset == 0 ? bigSize : smallSize) * playerLayout.lyricsCurrentLineFontSize / 30 * playerLayout.lyricsScale,
+                            weight: .semibold, alignment: .center,
+                            playing: offset == 0 && player.isPlaying && settings.verbatimLyrics)
+                    } else {
+                        Text(text).font(.system(size: offset == 0 ? bigSize : smallSize))
+                    }
+                }
+                    .opacity(offset == 0 ? 1 : 0.58)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity)
@@ -1031,7 +1065,7 @@ struct NowPlayingView: View {
             }
         }
         .padding(.horizontal, shelfIsPad ? 40 : 16)
-        .offset(y: shelfIsPad ? 0 : 1.5)
+        .offset(y: shelfIsPad ? 0 : (landscape ? 1.5 : -3.5))
     }
 
     private var shelfTransportControls: some View {
@@ -1366,7 +1400,7 @@ struct NowPlayingView: View {
                     .allowsHitTesting(!showLyricsOnMobile)
 
                 IOSMinimalLyricsColumn(
-                    fontSize: shelfIsPad ? 26 : 17,
+                    fontSize: 26,
                     inactiveFontSize: shelfIsPad ? 24 : 16
                 ) {
                     showLyricsOnMobile = false
@@ -1759,16 +1793,19 @@ struct NowPlayingView: View {
         if let lyrics = player.lyrics, !lyrics.isEmpty {
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 26) {
+                    LazyVStack(alignment: .leading, spacing: CodaLyricsLayout.spacing) {
                         Color.clear.frame(height: 200)
                         ForEach(lyrics.lines) { line in
                             bigLyricLine(line, isActive: line.id == activeIndex)
                                 .id(line.id)
+                                .codaLyricRow(line.id, active: activeIndex, browsing: isUserScrolling)
                         }
                         Color.clear.frame(height: 240)
                     }
+                    .codaLyricsContent()
                     .padding(.horizontal, 24)
                 }
+                .codaLyricsColumn(active: activeIndex)
                 .mask(
                     LinearGradient(
                         stops: [
@@ -1784,8 +1821,8 @@ struct NowPlayingView: View {
                     guard index != activeIndex else { return }
                     activeIndex = index
                     guard !isUserScrolling, let index else { return }
-                    withAnimation(.spring(response: 0.8, dampingFraction: 0.85)) {
-                        proxy.scrollTo(index, anchor: .center)
+                    withAnimation(CodaLyricsTiming.animation(to: activeIndex)) {
+                        proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.36))
                     }
                 }
                 .onAppear {
@@ -1850,7 +1887,7 @@ struct NowPlayingView: View {
             VStack(alignment: .leading, spacing: 5) {
                 LyricMainText(
                     line: line, isActive: isActive,
-                    font: .system(size: isActive ? 26 : 20, weight: isActive ? .bold : .semibold),
+                    font: .system(size: 30, weight: .bold),
                     verbatim: settings.verbatimLyrics
                 )
                 LyricSupplementalText(line: line, isActive: isActive)
@@ -1858,7 +1895,6 @@ struct NowPlayingView: View {
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .blur(radius: settings.lyricsDisplayStyle == .amll ? 0 : (isActive ? 0 : 0.6))
             .scaleEffect(1, anchor: .leading)
         }
         .buttonStyle(.plain)
@@ -1886,145 +1922,37 @@ struct LyricMainText: View {
     let isActive: Bool
     let font: Font
     let verbatim: Bool
-    var inactiveOpacity: Double = 0.45
-    var rubySize: CGFloat = 20
-
+    var inactiveOpacity: Double = 1
+    var color: Color = .white
+    var rubySize: CGFloat = 30
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var settings: SettingsManager
-
+    #if os(iOS)
+    @ObservedObject private var layout = PlayerLayoutStore.shared
+    #endif
+    private var size: CGFloat {
+        #if os(iOS)
+        return rubySize * layout.lyricsCurrentLineFontSize / 30 * layout.lyricsScale
+        #else
+        return rubySize
+        #endif
+    }
     var body: some View {
-        if settings.lyricsDisplayStyle == .amll {
-            AMLLyricText(
-                line: line,
-                isActive: isActive,
-                font: font,
-                verbatim: verbatim,
-                inactiveOpacity: inactiveOpacity
-            )
-        } else if settings.lyricsAnnotation == .furigana, let segments = line.furigana, !segments.isEmpty,
-           isActive, verbatim, line.hasVerbatimTimings, let words = line.words {
-            TimelineView(.animation(paused: !player.isPlaying)) { _ in
-                RubyText(
-                    segments: segments,
-                    size: rubySize,
-                    weight: .bold,
-                    color: .white,
-                    alphas: karaokeAlphas(words, at: player.lyricDisplayTime + settings.effectiveLyricsOffset)
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        } else if settings.lyricsAnnotation == .furigana, let segments = line.furigana, !segments.isEmpty {
-            RubyText(
-                segments: segments,
-                size: rubySize,
-                weight: isActive ? .bold : .semibold,
-                color: .white.opacity(isActive ? 1 : inactiveOpacity)
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else if isActive, verbatim, line.hasVerbatimTimings, let words = line.words {
-            TimelineView(.animation(paused: !player.isPlaying)) { _ in
-                karaoke(words, at: player.lyricDisplayTime + settings.effectiveLyricsOffset).font(font)
-                    .minimumScaleFactor(0.72)
-            }
+        KaraokeLyricLine(line: line,
+            words: verbatim && line.hasVerbatimTimings ? (line.words ?? []) : [],
+            size: size, weight: .bold,
+            color: color.opacity(isActive ? 1 : inactiveOpacity),
+            playing: isActive && verbatim && player.isPlaying)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
-        } else {
-            Text(line.text.isEmpty ? "♪" : line.text)
-                .font(font)
-                .foregroundStyle(.white.opacity(isActive ? 1 : inactiveOpacity))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .minimumScaleFactor(0.72)
-        }
-    }
-
-      /// One concatenated `Text` (so it wraps) with the exact opacity of each
-      /// source-timed word/run. LX/NetEase verbatim data already contains the
-      /// timing for each run; subdividing it by character creates drift.
-    private func karaoke(_ words: [LyricWord], at time: TimeInterval) -> Text {
-          let unsung = 0.28
-          var out = Text(verbatim: "")
-          for word in words {
-              let fraction = word.duration > 0
-                  ? min(max((time - word.start) / word.duration, 0), 1)
-                  : (time >= word.start ? 1 : 0)
-              let alpha = unsung + (1 - unsung) * fraction
-              out = out + Text(verbatim: word.text)
-                  .foregroundColor(.white.opacity(alpha))
-          }
-          return out
-      }
-
-      private func karaokeAlphas(_ words: [LyricWord], at time: TimeInterval) -> [Double] {
-          let unsung = 0.28
-          return words.flatMap { word in
-              let fraction = word.duration > 0
-                  ? min(max((time - word.start) / word.duration, 0), 1)
-                  : (time >= word.start ? 1 : 0)
-              let alpha = unsung + (1 - unsung) * fraction
-              return Array(repeating: alpha, count: word.text.count)
-          }
-      }
-}
-
-/// Apple Music-like lyric rendering without depending on a private or
-/// reverse-engineered implementation. It reuses the source-provided word
-/// timings, keeps the full line visible underneath, and fills the sung words
-/// over it in real time.
-private struct AMLLyricText: View {
-    let line: LyricLine
-    let isActive: Bool
-    let font: Font
-    let verbatim: Bool
-    let inactiveOpacity: Double
-
-    @EnvironmentObject private var player: PlayerService
-    @EnvironmentObject private var settings: SettingsManager
-
-    var body: some View {
-        Group {
-            if isActive, verbatim, line.hasVerbatimTimings, let words = line.words {
-                TimelineView(.animation(paused: !player.isPlaying)) { _ in
-                    ZStack(alignment: .leading) {
-                        Text(line.text)
-                            .foregroundStyle(.white.opacity(0.28))
-                        timedText(words, at: player.lyricDisplayTime + settings.effectiveLyricsOffset)
-                    }
-                }
-            } else {
-                Text(line.text.isEmpty ? " " : line.text)
-                    .foregroundStyle(.white.opacity(isActive ? 1 : inactiveOpacity))
-            }
-        }
-        .font(font.weight(isActive ? .bold : .semibold))
-        .lineSpacing(isActive ? 5 : 1)
-        .tracking(isActive ? 0.15 : 0)
-        .minimumScaleFactor(0.64)
-        .fixedSize(horizontal: false, vertical: true)
-        .scaleEffect(isActive ? 1.06 : 0.90, anchor: .leading)
-        .opacity(isActive ? 1 : 0.56)
-        .blur(radius: isActive ? 0 : 0.55)
-        .animation(.spring(response: 0.36, dampingFraction: 0.86), value: isActive)
-    }
-
-    private func timedText(_ words: [LyricWord], at time: TimeInterval) -> Text {
-        var output = Text(verbatim: "")
-        for word in words {
-            let progress = word.duration > 0
-                ? min(max((time - word.start) / word.duration, 0), 1)
-                : (time >= word.start ? 1 : 0)
-            let opacity = 0.34 + 0.66 * progress
-            output = output + Text(verbatim: word.text)
-                .foregroundColor(.white.opacity(opacity))
-        }
-        return output
+            .accessibilityLabel(line.text.isEmpty ? "♪" : line.text)
     }
 }
 
 /// Shared secondary lyric rows. Keeping this in one view prevents the full,
 /// immersive and compact player modes from drifting apart when the user
 /// changes translation or Japanese annotation settings.
-private struct LyricSupplementalText: View {
+struct LyricSupplementalText: View {
     let line: LyricLine
     let isActive: Bool
 
@@ -2036,14 +1964,14 @@ private struct LyricSupplementalText: View {
                let romaji = line.romaji,
                !romaji.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(romaji)
-                    .font(.system(size: isActive ? 15 : 13, weight: .medium))
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(.white.opacity(isActive ? 0.7 : 0.35))
             }
             if settings.showLyricsTranslation,
                let translation = line.translation,
                !translation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(translation)
-                    .font(.system(size: isActive ? 16 : 14, weight: .medium))
+                    .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(.white.opacity(isActive ? 0.7 : 0.35))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -2363,6 +2291,7 @@ private struct QualityPickerSheet: View {
 
 #if os(iOS)
 private struct IOSImmersiveLyricsColumn: View {
+    @ObservedObject private var lyricsLayout = PlayerLayoutStore.shared
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var lyricsCursor = PlayerService.shared.lyricsCursor
     @EnvironmentObject private var settings: SettingsManager
@@ -2376,24 +2305,27 @@ private struct IOSImmersiveLyricsColumn: View {
             if let lyrics = player.lyrics, !lyrics.isEmpty {
                 ScrollViewReader { proxy in
                     ScrollView(showsIndicators: false) {
-                        LazyVStack(alignment: .leading, spacing: 22) {
+                        LazyVStack(alignment: .leading, spacing: CodaLyricsLayout.spacing) {
                             Color.clear.frame(height: 72)
                             ForEach(lyrics.lines) { line in
                                 lyricLine(line, isActive: line.id == activeIndex)
                                     .id(line.id)
+                                .codaLyricRow(line.id, active: activeIndex, browsing: isUserScrolling)
                             }
                             Color.clear.frame(height: 96)
                         }
+                        .codaLyricsContent()
                         .padding(.horizontal, 2)
                     }
+                    .codaLyricsColumn(active: activeIndex)
                     .mask(edgeMask)
                     .accessibilityIdentifier("syncedLyricsScroll")
                     .onChange(of: lyricsCursor.activeIndex) { index in
                         guard index != activeIndex else { return }
                         activeIndex = index
                         guard !isUserScrolling, let index else { return }
-                        withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.38)) {
-                            proxy.scrollTo(index, anchor: .center)
+                        withAnimation(CodaLyricsTiming.animation(to: activeIndex)) {
+                            proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.36))
                         }
                     }
                     .onAppear {
@@ -2467,7 +2399,7 @@ private struct IOSImmersiveLyricsColumn: View {
         activeIndex = index
         guard let index else { return }
         DispatchQueue.main.async {
-            proxy.scrollTo(index, anchor: .center)
+            proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.36))
         }
     }
 
@@ -2501,7 +2433,7 @@ private struct IOSImmersiveLyricsColumn: View {
             .contentShape(Rectangle())
             // Keep the focused line at its natural width. Scaling a long
             // English line by 7% makes it clip at the phone edge.
-            .scaleEffect(isActive ? 1.0 : 0.82, anchor: .leading)
+            .scaleEffect(1, anchor: .leading)
         }
         .buttonStyle(.plain)
         .animation(.spring(response: 0.28, dampingFraction: 0.9), value: isActive)
@@ -3132,13 +3064,14 @@ private struct CompactQueueRow: View {
 
 
 private struct IOSMinimalLyricsColumn: View {
+    @ObservedObject private var lyricsLayout = PlayerLayoutStore.shared
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var clock = PlayerService.shared.clock
     @ObservedObject private var lyricsCursor = PlayerService.shared.lyricsCursor
     @EnvironmentObject private var settings: SettingsManager
 
-    var fontSize: CGFloat = 17
-    var inactiveFontSize: CGFloat = 16
+    var fontSize: CGFloat = 26
+    var inactiveFontSize: CGFloat = 26
     let onClose: () -> Void
 
     @State private var activeIndex: Int?
@@ -3156,7 +3089,7 @@ private struct IOSMinimalLyricsColumn: View {
                 if let lyrics = player.lyrics, !lyrics.isEmpty {
                     ScrollViewReader { proxy in
                         ScrollView(showsIndicators: false) {
-                            LazyVStack(alignment: .leading, spacing: 4) {
+                            LazyVStack(alignment: .leading, spacing: CodaLyricsLayout.spacing) {
                                 Color.clear.frame(height: geometry.size.height / 2)
                                 ForEach(lyrics.lines) { line in
                                     lyricLine(
@@ -3184,6 +3117,7 @@ private struct IOSMinimalLyricsColumn: View {
                                         nearestIndex = nil
                                     }
                                     .id(line.id)
+                                .codaLyricRow(line.id, active: activeIndex, browsing: selectedIndex != nil)
                                     .background {
                                         GeometryReader { lineGeometry in
                                             Color.clear.preference(
@@ -3199,10 +3133,12 @@ private struct IOSMinimalLyricsColumn: View {
                                 }
                                 Color.clear.frame(height: geometry.size.height / 2)
                             }
-                            .padding(.horizontal, 2)
+                            .codaLyricsContent()
+                        .padding(.horizontal, 2)
                         }
                         .coordinateSpace(name: "immersiveLyrics")
-                        .mask(edgeMask)
+                        .codaLyricsColumn(active: activeIndex)
+                    .mask(edgeMask)
                         .contentShape(Rectangle())
                         .onTapGesture(perform: closeLyrics)
                         .onLongPressGesture(minimumDuration: 0.45) {
@@ -3230,7 +3166,7 @@ private struct IOSMinimalLyricsColumn: View {
                             if let activeIndex {
                                 Task { @MainActor in
                                     await Task.yield()
-                                    proxy.scrollTo(activeIndex, anchor: .center)
+                                    proxy.scrollTo(activeIndex, anchor: UnitPoint(x: 0.5, y: 0.36))
                                 }
                             }
                         }
@@ -3240,8 +3176,8 @@ private struct IOSMinimalLyricsColumn: View {
                             guard !suppressesAutoScroll,
                                   !isDragging, scrollSettleTask == nil,
                                   selectedIndex == nil, let index else { return }
-                            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.38)) {
-                                proxy.scrollTo(index, anchor: .center)
+                            withAnimation(CodaLyricsTiming.animation(to: activeIndex)) {
+                                proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.36))
                             }
                         }
                         .onChange(of: player.currentTrack?.id) { _ in
@@ -3390,7 +3326,7 @@ private struct IOSMinimalLyricsColumn: View {
         nearestIndex = nil
         guard let activeIndex else { return }
         withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-            proxy.scrollTo(activeIndex, anchor: .center)
+            proxy.scrollTo(activeIndex, anchor: UnitPoint(x: 0.5, y: 0.36))
         }
     }
 
@@ -3430,10 +3366,10 @@ private struct IOSMinimalLyricsColumn: View {
                 LyricMainText(
                     line: line, isActive: isActive,
                     font: .system(size: fontSize, weight: .bold),
-                    verbatim: settings.verbatimLyrics
+                    verbatim: settings.verbatimLyrics, rubySize: fontSize
                 )
                     .fixedSize(horizontal: false, vertical: true)
-                    .scaleEffect(isActive ? 1 : inactiveFontSize / fontSize, anchor: .leading)
+                    .scaleEffect(isActive ? 1 : 0.98, anchor: .leading)
                 LyricSupplementalText(line: line, isActive: isActive)
             }
             .multilineTextAlignment(.leading)
@@ -4245,9 +4181,7 @@ struct MiniLyricsView: View {
                 Color.clear
             }
         }
-        #if os(iOS)
-        .moumusicPlayerLayout(playerLayout.entry(for: .lyrics, mode: settings.nowPlayingMode))
-        #endif
+
     }
 
     @ViewBuilder
@@ -4265,7 +4199,7 @@ struct MiniLyricsView: View {
                                    weight: emphasized ? .bold : .medium),
                     verbatim: settings.verbatimLyrics,
                     inactiveOpacity: 0.45,
-                    rubySize: 13
+                    rubySize: emphasized ? 17 : 14
                 )
             } else {
                 Text(" ")

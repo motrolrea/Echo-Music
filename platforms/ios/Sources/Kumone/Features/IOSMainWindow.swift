@@ -223,10 +223,13 @@ public struct IOSMainWindow: View {
         .padding(.vertical, padSidebarCollapsed ? 0 : 16)
         .ignoresSafeArea(.container, edges: padSidebarCollapsed ? .all : [])
         .background(PadSidebarPalette.window.ignoresSafeArea())
-        .overlay(alignment: .leading) {
-            padSidebarToggle
-                .padding(.leading, padSidebarCollapsed ? 0 : 233)
-                .zIndex(1)
+        .overlay(alignment: .topLeading) {
+            if padSidebarCollapsed {
+                padSidebarToggle
+                    .padding(.leading, 8)
+                    .padding(.top, 8)
+                    .zIndex(1)
+            }
         }
         // iPad 不盖全屏播放页：任何「打开正在播放」都回到右侧常驻唱片架。
         .onChange(of: player.showNowPlaying) { show in
@@ -352,12 +355,16 @@ public struct IOSMainWindow: View {
 
     private var padSidebarCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("音乐")
-                .font(.system(size: 26, weight: .bold))
-                .foregroundStyle(PadSidebarPalette.primaryText)
-                .padding(.horizontal, 18)
-                .padding(.top, 22)
-                .padding(.bottom, 12)
+            HStack {
+                Text("音乐")
+                    .font(.system(size: 26, weight: .bold))
+                    .foregroundStyle(PadSidebarPalette.primaryText)
+                Spacer(minLength: 0)
+                padSidebarToggle
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 22)
+            .padding(.bottom, 12)
 
             // 中间功能项与歌单可能超出屏幕高度，允许单独滚动。
             ScrollView(showsIndicators: false) {
@@ -459,7 +466,7 @@ public struct IOSMainWindow: View {
             Image(systemName: padSidebarCollapsed ? "chevron.right" : "chevron.left")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(PadSidebarPalette.handleIcon)
-                .frame(width: 22, height: 62)
+                .frame(width: 28, height: 28)
                 .background(PadSidebarPalette.handle,
                             in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay {
@@ -468,7 +475,7 @@ public struct IOSMainWindow: View {
                         .allowsHitTesting(false)
                 }
                 .shadow(color: .black.opacity(0.45), radius: 9, y: 6)
-                .frame(width: 44, height: 62, alignment: padSidebarCollapsed ? .leading : .center)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

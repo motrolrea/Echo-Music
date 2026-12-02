@@ -130,17 +130,40 @@ struct RecordShelfView: UIViewRepresentable {
         func configure(wide: Bool, landscape: Bool, isPad: Bool) {
             if let configuration, configuration.wide == wide,
                configuration.landscape == landscape, configuration.isPad == isPad { return }
+            let initial = configuration == nil
             configuration = (wide, landscape, isPad)
-            rightGap = wide ? 0.56 : 0.74
-            leftGap = wide ? 0.65 : 0.76
-            groupX = wide ? -0.18 : 0
-            thicknessFactor = isPad ? (wide ? 0.89 : 1.04) : 1.1
+            configurationFromLayout = SIMD4(Float(pitch), Float(rightGap), Float(leftGap), Float(groupX))
+            configurationFromAppearance = SIMD4(albumScale, thicknessFactor, cameraPosition.x, cameraPosition.z)
+            configurationToLayout = SIMD4(isPad ? 0.17 : 0.25, wide ? 0.56 : 0.74,
+                                          wide ? 0.65 : 0.76, wide ? -0.18 : 0)
             let baseScale: Float = wide ? 1.10 : 1.40
-            albumScale = isPad ? baseScale * (landscape ? 1 : 0.93) : (landscape ? 1.65 : 1.05)
-            cameraPosition = wide ? SCNVector3(-0.18, 0.07, 3.03) : SCNVector3(0, 0.07, 2.75)
-            cameraNode.position = cameraPosition
-            albums.forEach { apply($0) }
+            configurationToAppearance = SIMD4(
+                isPad ? baseScale * (landscape ? 1 : 0.93) : (landscape ? 1.65 : 0.98),
+                isPad ? (wide ? 0.89 : 1.04) : 1.1,
+                wide ? -0.18 : 0, wide ? 3.03 : 2.75)
+            configurationElapsed = initial ? 0.62 : 0
+            if initial { updateConfiguration(progress: 1) }
             wake()
+        }
+
+        private var configurationFromLayout = SIMD4<Float>(repeating: 0)
+        private var configurationToLayout = SIMD4<Float>(repeating: 0)
+        private var configurationFromAppearance = SIMD4<Float>(repeating: 0)
+        private var configurationToAppearance = SIMD4<Float>(repeating: 0)
+        private var configurationElapsed: CGFloat = 0.62
+
+        private func updateConfiguration(progress: CGFloat) {
+            let t = Float(progress * progress * (3 - 2 * progress))
+            let layout = configurationFromLayout + (configurationToLayout - configurationFromLayout) * t
+            let appearance = configurationFromAppearance + (configurationToAppearance - configurationFromAppearance) * t
+            pitch = CGFloat(layout.x)
+            rightGap = CGFloat(layout.y)
+            leftGap = CGFloat(layout.z)
+            groupX = CGFloat(layout.w)
+            albumScale = appearance.x
+            thicknessFactor = appearance.y
+            cameraPosition = SCNVector3(appearance.z, 0.07, appearance.w)
+            cameraNode.position = cameraPosition
         }
 
         func stop() {
@@ -202,6 +225,10 @@ struct RecordShelfView: UIViewRepresentable {
                 ? CGFloat(1.0 / 60.0)
                 : CGFloat(min(max(now - lastTickTime, 1.0 / 120.0), 1.0 / 30.0))
             lastTickTime = now
+            if configurationElapsed < 0.62 {
+                configurationElapsed = min(0.62, configurationElapsed + dt)
+                updateConfiguration(progress: configurationElapsed / 0.62)
+            }
 
             // 展开时记住展开的下标；收回时继续用它算布局，直到动画结束，
             // 这样收回和展开一样是连续插值，而不是瞬间弹回书脊。
@@ -263,7 +290,7 @@ struct RecordShelfView: UIViewRepresentable {
             let moving = isDragging || abs(scrollVelocity) > 0.01 || abs(layoutVelocity) > 0.01
                 || abs(scroll - targetScroll) > 0.0008
                 || abs(layoutMix - (expandedIndex == nil ? 0 : 1)) > 0.0008
-                || pendingExpand != nil
+                || pendingExpand != nil || configurationElapsed < 0.62
                 || albums.contains {
                     abs($0.velocity) > 0.01
                         || abs($0.mix - ($0.index == expandedIndex ? 1 : 0)) > 0.0008

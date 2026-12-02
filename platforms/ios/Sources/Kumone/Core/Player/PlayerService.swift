@@ -170,6 +170,15 @@ final class PlayerService: ObservableObject {
     @Published private(set) var isPlaying = false {
         didSet {
             guard oldValue != isPlaying else { return }
+            updateListeningTime()
+            if isPlaying, engine.currentItem != nil, let track = currentTrack {
+                beginListeningStart(track: track)
+            }
+#if os(iOS)
+            if !isPlaying, UIApplication.shared.applicationState == .background {
+                settlePausedListeningSession()
+            }
+#endif
             publishWidgetSnapshot()
         }
     }
@@ -663,10 +672,11 @@ final class PlayerService: ObservableObject {
     private var consecutiveFailures = 0
     private var scrobbled = false
     private var startScrobbled = false
+    private var listeningSeconds: TimeInterval = 0
+    private var listeningAnchor: TimeInterval?
+    private var listeningStartTask: Task<Int?, Never>?
+    private var listeningFinishTask: Task<Void, Never>?
 #if os(iOS)
-    /// Account URLs are tried for the matching catalogue before the enabled
-    /// LX sources. A provider downgrade is reported using the actual tier.
-    private var pendingNeteaseTrackIDs: [String: Int] = [:]
 
     private struct OfficialAudio {
         let url: URL
@@ -734,6 +744,14 @@ final class PlayerService: ObservableObject {
             }
         }
 
+        for name in [UIApplication.didEnterBackgroundNotification, UIApplication.willTerminateNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.settlePausedListeningSession()
+                }
+            }
+        }
+
         // Resume after interruptions (phone calls, WeChat voice messages, …).
         NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
@@ -765,6 +783,7 @@ final class PlayerService: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.sleepTimer.fireIfDue()
+                self.updateListeningTime()
                 guard !self.isScrubbing else { return }
                 let seconds = time.seconds
                 guard seconds.isFinite else { return }
@@ -829,9 +848,11 @@ final class PlayerService: ObservableObject {
             }
         }
 
-        statusObservation = engine.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
+        statusObservation = engine.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in
-                self?.isBuffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                guard let self else { return }
+                self.updateListeningTime()
+                self.isBuffering = self.engine.timeControlStatus == .waitingToPlayAtSpecifiedRate
             }
         }
 
@@ -1179,6 +1200,8 @@ final class PlayerService: ObservableObject {
     /// Chase-style seeking: while one seek is running only the newest target is kept, so scrubbing quickly
     /// never piles up requests on a streaming asset.
     func seek(to seconds: TimeInterval, completion: (@MainActor () -> Void)? = nil) {
+        updateListeningTime()
+        listeningAnchor = nil
         progress = seconds
         // 引擎要过一会儿才真的跳过去：先让歌词时钟锚在目标时间。
         beginLyricSeek(to: seconds)
@@ -1220,6 +1243,7 @@ final class PlayerService: ObservableObject {
                     self.restoreAudioAfterSeek()
                 }
                 self.drainSeek()
+                self.updateListeningTime()
             }
         }
     }
@@ -1440,7 +1464,8 @@ final class PlayerService: ObservableObject {
             return
         }
         if repeatMode == .one, !isFMMode {
-            scrobbled = false
+            resetListeningSession()
+            if let track = currentTrack { beginListeningStart(track: track) }
             seek(to: 0)
             engine.play()
             isPlaying = true
@@ -1537,6 +1562,8 @@ final class PlayerService: ObservableObject {
         // Stop and detach the previous item before starting an asynchronous
         // URL/lyric resolution. Otherwise a fast next/previous tap leaves the
         // old AVPlayerItem audible until the new source responds.
+        scrobbleIfNeeded(completed: false)
+        listeningAnchor = nil
         engine.pause()
         engine.replaceCurrentItem(with: nil)
         if let old = endObserver {
@@ -1551,7 +1578,6 @@ final class PlayerService: ObservableObject {
         itemStatusObservation = nil
         playbackWatchdog?.cancel()
         playbackWatchdog = nil
-        scrobbleIfNeeded(completed: false)
         currentTrack = track
         if resumeAt == nil || !indexUnchanged {
             recordRecentTrack(track)
@@ -1574,8 +1600,7 @@ final class PlayerService: ObservableObject {
         unblockSource = nil
         isTrial = false
         lyrics = nil
-        scrobbled = false
-        startScrobbled = false
+        resetListeningSession()
         isPlaying = true
         lyricsCursor.activeIndex = nil
         // Before the URL is even resolved: holds the bars still rather than
@@ -2135,20 +2160,7 @@ final class PlayerService: ObservableObject {
             }
         }
 
-        if !startScrobbled {
-            startScrobbled = true
-#if os(iOS)
-            syncListeningStart(track: track, sourceID: source.sourceID)
-#else
-            if AccountStore.shared.isLoggedIn {
-                let tid = track.id
-                let sid = source.sourceID
-                Task.detached { await NeteaseAPI.scrobbleStart(trackID: tid, sourceID: sid) }
-            } else {
-                ListeningSyncStore.shared.markSignedOut()
-            }
-#endif
-        }
+        beginListeningStart(track: track)
 
 #if os(macOS)
         if let time = data?.time, time > 0 {
@@ -2884,7 +2896,7 @@ final class PlayerService: ObservableObject {
 
 #if os(iOS)
     private func neteaseTrackID(for track: Track) async -> Int? {
-        if track.source == nil && track.sourceMetadata["source"] == nil {
+        if (track.source ?? track.sourceMetadata["source"] ?? "wy") == "wy" {
             return track.id
         }
         let matched = try? await NeteaseAPI.matchingSong(
@@ -2918,103 +2930,104 @@ final class PlayerService: ObservableObject {
         return loadedDuration <= 35 || loadedDuration < expectedDuration * 0.6
     }
 
-    private func syncListeningStart(track: Track, sourceID: Int) {
-        // A cookie can survive a server-side logout or an incomplete bootstrap.
-        // Require the verified AccountStore profile too, otherwise playback can
-        // appear to sync for a user who is not actually signed in.
+#endif
+
+    private func settlePausedListeningSession() {
+        guard !isPlaying, currentTrack != nil, !scrobbled else { return }
+        scrobbleIfNeeded(completed: true)
+        resetListeningSession()
+    }
+
+    private func resetListeningSession() {
+        scrobbled = false
+        startScrobbled = false
+        listeningSeconds = 0
+        listeningAnchor = nil
+    }
+
+    private func updateListeningTime() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let anchor = listeningAnchor {
+            listeningSeconds += max(0, now - anchor)
+        }
+        listeningAnchor = !scrobbled && isPlaying && !seekInFlight
+            && engine.timeControlStatus == .playing ? now : nil
+    }
+
+    private func beginListeningStart(track: Track) {
+        guard !startScrobbled else { return }
         guard AccountStore.shared.isLoggedIn else {
             ListeningSyncStore.shared.markSignedOut()
             return
         }
-        let key = track.playbackKey
-        Task { [weak self] in
-            guard let trackID = await self?.neteaseTrackID(for: track) else { return }
-            // Keep the match available immediately. A very short track or a
-            // fast user skip can finish before the startplay request returns.
-            self?.pendingNeteaseTrackIDs[key] = trackID
-            // This is an account history event only. The actual audio URL was
-            // already resolved through the selected LX User API source.
-            for attempt in 0..<3 {
-                if await NeteaseAPI.scrobbleStart(trackID: trackID, sourceID: sourceID) {
-                    guard !Task.isCancelled else { return }
-                    return
-                }
-                guard attempt < 2, !Task.isCancelled else { return }
-                try? await Task.sleep(for: .seconds(Double(attempt + 1)))
-            }
+        startScrobbled = true
+        let sourceID = source.sourceID
+        let previousFinish = listeningFinishTask
+        let previousStart = listeningStartTask
+        listeningStartTask = Task { [weak self] in
+            await previousFinish?.value
+            _ = await previousStart?.value
+#if os(iOS)
+            guard let trackID = await self?.neteaseTrackID(for: track) else { return nil }
+#else
+            let trackID = track.id
+#endif
+            // A transport failure may follow a successful server write; do not retry.
+            _ = await NeteaseAPI.scrobbleStart(trackID: trackID, sourceID: sourceID)
+            return trackID
         }
     }
 
-    private func syncListeningFinish(track: Track, sourceID: Int, seconds: Int) {
-        guard seconds > 0 else { return }
-        guard AccountStore.shared.isLoggedIn else {
-            ListeningSyncStore.shared.markSignedOut()
-            return
-        }
-        let key = track.playbackKey
-        let knownID = pendingNeteaseTrackIDs[key]
-        Task { [weak self] in
-            let trackID: Int?
-            if let knownID {
-                trackID = knownID
-            } else {
-                trackID = await self?.neteaseTrackID(for: track)
+    private func syncListeningFinish(sourceID: Int, seconds: Int) {
+        guard startScrobbled, let startTask = listeningStartTask else { return }
+#if os(iOS)
+        let backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "ListeningFinish", expirationHandler: nil)
+#endif
+        listeningFinishTask = Task {
+#if os(iOS)
+            defer {
+                if backgroundTask != .invalid {
+                    UIApplication.shared.endBackgroundTask(backgroundTask)
+                }
             }
-            guard let trackID else {
+#endif
+            guard let trackID = await startTask.value else {
                 ListeningSyncStore.shared.recordFailure()
                 return
             }
-
-            // A failed request must not be presented as a successful local
-            // sync. Retry transient cookie/network/API failures before giving
-            // up; the next track can still use its own independent event.
-            for attempt in 0..<3 {
-                if await NeteaseAPI.scrobbleFinish(trackID: trackID,
-                                                   sourceID: sourceID,
-                                                   seconds: seconds) {
-                    guard !Task.isCancelled else { return }
-                    ListeningSyncStore.shared.record(seconds: seconds)
-                    if let uid = AccountStore.shared.profile?.userId {
-                        await ListeningSyncStore.shared.refreshRemoteRecords(uid: uid)
-                    }
-                    self?.pendingNeteaseTrackIDs.removeValue(forKey: key)
-                    return
-                }
-                if attempt == 0 {
-                    await NeteaseAPI.refreshLogin()
-                }
-                guard attempt < 2, !Task.isCancelled else { return }
-                try? await Task.sleep(for: .seconds(Double(attempt + 1)))
+            guard AccountStore.shared.isLoggedIn else {
+                ListeningSyncStore.shared.markSignedOut()
+                return
             }
-
-            guard !Task.isCancelled else { return }
-            ListeningSyncStore.shared.recordFailure()
-            ToastCenter.shared.show("网易云听歌时长同步失败，本次未计入同步时长")
+            if await NeteaseAPI.scrobbleFinish(trackID: trackID, sourceID: sourceID, seconds: seconds) {
+                ListeningSyncStore.shared.record(seconds: seconds)
+                if let uid = AccountStore.shared.profile?.userId {
+                    await ListeningSyncStore.shared.refreshRemoteRecords(uid: uid)
+                }
+            } else {
+                ListeningSyncStore.shared.recordFailure()
+                ToastCenter.shared.show("网易云听歌时长上报未确认，本次不自动重试")
+            }
         }
     }
-#endif
 
     private func scrobbleIfNeeded(completed: Bool) {
-        guard let track = currentTrack, !scrobbled, progress > 1 else { return }
-        let played = Int(progress)
+        updateListeningTime()
+        guard let track = currentTrack, !scrobbled else { return }
+        let played = Int(listeningSeconds)
         let total = Int(duration.rounded())
-        // 秒切歌不算一次收听。网易云对「播放时长明显小于歌曲长度」的事件会
-        // 判为异常，写入后可能拖累整天的听歌时长统计，所以过短的播放直接不报。
+        // 保留短时间切歌的本地上报门槛。
         if !completed {
             let threshold = total > 0 ? min(30, Int(Double(total) * 0.3)) : 30
             guard played >= max(5, threshold) else { return }
         }
-        // 上报的秒数绝不能超过这首歌的真实长度：一旦超过，服务端会认为
-        // 数据异常并丢弃，表现为「听歌时长不加」甚至历史记录被清空。
-        // 上报秒数以上「实际播放的音频长度」为上限，而不是曲库元数据长度：
-        // 汽水会员歌、试听片段等情况下媒体只有 30 秒，按 189 秒上报会被网易云
-        // 判定为异常数据，表现为听歌时长不增加、当天的记录被丢弃。
+        // 实际收听累计仍以当前媒体长度为上限，避免重复定位造成超长上报。
         let mediaSeconds = engine.currentItem?.duration.seconds ?? 0
         let cap = mediaSeconds.isFinite && mediaSeconds > 1 ? mediaSeconds : duration
         let reported: Int
         if cap > 0 {
             let ceiling = Int(cap.rounded())
-            reported = min(completed ? max(ceiling, played) : played, ceiling)
+            reported = min(played, ceiling)
         } else {
             reported = played
         }
@@ -3034,17 +3047,8 @@ final class PlayerService: ObservableObject {
         )
         scrobbled = true
         let sourceID = source.sourceID
-#if os(iOS)
-        syncListeningFinish(track: track, sourceID: sourceID, seconds: reported)
-#else
-        if AccountStore.shared.isLoggedIn {
-            Task.detached {
-                await NeteaseAPI.scrobbleFinish(trackID: track.id, sourceID: sourceID, seconds: reported)
-            }
-        } else {
-            ListeningSyncStore.shared.markSignedOut()
-        }
-#endif
+        listeningAnchor = nil
+        syncListeningFinish(sourceID: sourceID, seconds: reported)
     }
 
     // MARK: - Shuffle helpers

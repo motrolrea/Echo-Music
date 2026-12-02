@@ -320,13 +320,8 @@ enum NeteaseAPI {
         ]])
     }
 
-    /// `play` weblog — increments the listening-ranking play count and time.
-    ///
-    /// `sourceId` / `content` describe the *playing context*, not the audio
-    /// provider. Sending the third-party LX source id here made the server
-    /// treat the event as a foreign-source play: the time was not added to
-    /// 听歌时长 and the day's aggregate could be discarded. Keep them empty so
-    /// the event is a plain NetEase song play.
+    /// Sends a `play` weblog with elapsed listening time. Acceptance does not
+    /// confirm that NetEase credited the account's listening statistics.
     @discardableResult
     static func scrobbleFinish(trackID: Int, sourceID: Int, seconds: Int) async -> Bool {
         guard seconds > 0 else { return false }
@@ -358,7 +353,7 @@ enum NeteaseAPI {
                 DiagnosticLogStore.shared.append(
                     level: result.code == 200 ? .info : .warning,
                     category: "网易云时长",
-                    message: result.code == 200 ? "听歌时长已计入" : "听歌时长被网易云拒绝",
+                    message: result.code == 200 ? "播放上报已接收" : "播放上报被网易云拒绝",
                     detail: "code=\(result.code)\n\(logs)"
                 )
             }
@@ -1001,8 +996,13 @@ enum NeteaseAPI {
     }
 
     static func subscribeArtist(id: Int, subscribe: Bool) async throws {
-        _ = try await weapi(CodeOnly.self, "/artist/\(subscribe ? "sub" : "unsub")",
-                            ["artistId": id, "artistIds": "[\(id)]"])
+        if subscribe {
+            _ = try await weapi(CodeOnly.self, "/v1/artist/sub",
+                                ["artistId": id, "rqRefer": ""])
+        } else {
+            _ = try await weapi(CodeOnly.self, "/artist/unsub",
+                                ["artistIds": "[\(id)]", "rqRefer": ""])
+        }
     }
 
     struct ToplistArtistResponse: Decodable {

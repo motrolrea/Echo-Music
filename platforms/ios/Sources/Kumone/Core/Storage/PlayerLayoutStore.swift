@@ -2,9 +2,6 @@ import Foundation
 import SwiftUI
 
 #if os(iOS)
-/// Per-component layout data for the iPhone player.  This is deliberately
-/// stored separately from the selected player mode: changing the mode never
-/// destroys a user's adjustments in another mode.
 enum PlayerLayoutPart: String, CaseIterable, Identifiable {
     case artwork = "封面"
     case metadata = "歌曲信息"
@@ -37,99 +34,102 @@ struct PlayerLayoutEntry: Codable, Equatable {
     }
 }
 
-/// Ported from Beans' persistent layout model, adapted for Moumusic's six
-/// native player surfaces.  Values are clamped before writing so an accidental
-/// drag cannot leave a player control outside the visible screen.
 @MainActor
 final class PlayerLayoutStore: ObservableObject {
     static let shared = PlayerLayoutStore()
 
-    @Published private(set) var layouts: [String: [String: PlayerLayoutEntry]] {
-        didSet { scheduleSave() }
+    @Published var lyricsScale: CGFloat {
+        didSet {
+            lyricsScale = min(max(lyricsScale, CGFloat(0.72)), CGFloat(1.28))
+            save()
+        }
+    }
+    @Published var lyricsLineSpacing: CGFloat {
+        didSet {
+            lyricsLineSpacing = min(max(lyricsLineSpacing, CGFloat(0)), CGFloat(48))
+            save()
+        }
+    }
+    @Published var lyricsCurrentLineFontSize: CGFloat {
+        didSet {
+            lyricsCurrentLineFontSize = min(max(lyricsCurrentLineFontSize, CGFloat(20)), CGFloat(48))
+            save()
+        }
     }
 
-    private static let storageKey = "moumusic.playerComponentLayouts.v1"
-    private var pendingSave: DispatchWorkItem?
+    private struct LyricsLayout: Codable {
+        var lyricsScale: CGFloat = 1
+        var lyricsLineSpacing: CGFloat = 25
+        var lyricsCurrentLineFontSize: CGFloat = 30
+    }
+
+    private static let storageKey = "moumusic.playerLyricsLayout.v1"
+    private static let legacyStorageKey = "moumusic.playerComponentLayouts.v1"
 
     private init() {
-        guard let data = UserDefaults.standard.data(forKey: Self.storageKey),
-              let stored = try? JSONDecoder().decode([String: [String: PlayerLayoutEntry]].self, from: data) else {
-            layouts = [:]
-            return
+        let defaults = UserDefaults.standard
+        var layout = LyricsLayout()
+        if let data = defaults.data(forKey: Self.storageKey),
+           let stored = try? JSONDecoder().decode(LyricsLayout.self, from: data) {
+            layout = stored
+        } else if let data = defaults.data(forKey: Self.legacyStorageKey),
+                  let stored = try? JSONDecoder().decode([String: [String: PlayerLayoutEntry]].self, from: data) {
+            let mode = defaults.string(forKey: "settings.nowPlayingMode") ?? NowPlayingMode.immersive.rawValue
+            layout.lyricsScale = stored[mode]?[PlayerLayoutPart.lyrics.rawValue]?.scale ?? 1
         }
-        layouts = stored
+        lyricsScale = min(max(layout.lyricsScale, CGFloat(0.72)), CGFloat(1.28))
+        lyricsLineSpacing = min(max(layout.lyricsLineSpacing, CGFloat(0)), CGFloat(48))
+        lyricsCurrentLineFontSize = min(max(layout.lyricsCurrentLineFontSize, CGFloat(20)), CGFloat(48))
+        save()
+        defaults.removeObject(forKey: Self.legacyStorageKey)
     }
 
+    // Keep existing player modifiers neutral; the lyrics renderer reads the settings directly.
     func entry(for part: PlayerLayoutPart, mode: NowPlayingMode) -> PlayerLayoutEntry {
-        layouts[mode.rawValue]?[part.rawValue] ?? PlayerLayoutEntry()
+        PlayerLayoutEntry()
     }
 
-    func update(_ entry: PlayerLayoutEntry, for part: PlayerLayoutPart, mode: NowPlayingMode) {
-        var perMode = layouts[mode.rawValue] ?? [:]
-        perMode[part.rawValue] = PlayerLayoutEntry(
-            horizontalOffset: min(max(entry.horizontalOffset, -72), 72),
-            verticalOffset: min(max(entry.verticalOffset, -96), 96),
-            scale: min(max(entry.scale, 0.72), 1.28)
+    func reset() {
+        lyricsScale = 1
+        lyricsLineSpacing = 25
+        lyricsCurrentLineFontSize = 30
+    }
+
+    private func save() {
+        let snapshot = LyricsLayout(
+            lyricsScale: lyricsScale,
+            lyricsLineSpacing: lyricsLineSpacing,
+            lyricsCurrentLineFontSize: lyricsCurrentLineFontSize
         )
-        layouts[mode.rawValue] = perMode
-    }
-
-    func reset(part: PlayerLayoutPart, mode: NowPlayingMode) {
-        var perMode = layouts[mode.rawValue] ?? [:]
-        perMode.removeValue(forKey: part.rawValue)
-        layouts[mode.rawValue] = perMode
-    }
-
-    func reset(mode: NowPlayingMode) {
-        layouts.removeValue(forKey: mode.rawValue)
-    }
-
-    private func scheduleSave() {
-        pendingSave?.cancel()
-        let snapshot = layouts
-        let work = DispatchWorkItem {
-            guard let data = try? JSONEncoder().encode(snapshot) else { return }
-            UserDefaults.standard.set(data, forKey: Self.storageKey)
-        }
-        pendingSave = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        UserDefaults.standard.set(data, forKey: Self.storageKey)
     }
 }
 
-/// A functional layout editor instead of a decorative player-mode picker.
-/// Each card changes the real component in the currently selected player mode.
 struct PlayerLayoutEditorView: View {
     @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var settings: SettingsManager
     @ObservedObject private var store = PlayerLayoutStore.shared
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("编辑的播放器模式", selection: $settings.nowPlayingMode) {
-                        ForEach(NowPlayingMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
-                        }
-                    }
-                    Text("只修改当前模式。封面、歌词、进度和控制区互相独立，不会再因为切换样式而全部变成同一个布局。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    layoutSlider("歌词缩放", value: $store.lyricsScale, range: 0.72...1.28, isScale: true)
+                    layoutSlider("歌词行距", value: $store.lyricsLineSpacing, range: 0...48)
+                    layoutSlider("当前选中歌词大小", value: $store.lyricsCurrentLineFontSize, range: 20...48)
                 } header: {
-                    Text("播放器布局")
-                }
-
-                ForEach(PlayerLayoutPart.allCases) { part in
-                    layoutSection(part)
+                    Text("歌词布局")
+                } footer: {
+                    Text("所有播放器模式共用这些歌词设置。")
                 }
 
                 Section {
-                    Button("还原当前模式布局", role: .destructive) {
-                        store.reset(mode: settings.nowPlayingMode)
+                    Button("还原默认歌词布局", role: .destructive) {
+                        store.reset()
                     }
                 }
             }
-            .navigationTitle("自定义播放器布局")
+            .navigationTitle("自定义歌词布局")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -139,62 +139,21 @@ struct PlayerLayoutEditorView: View {
         }
     }
 
-    @ViewBuilder
-    private func layoutSection(_ part: PlayerLayoutPart) -> some View {
-        let entry = store.entry(for: part, mode: settings.nowPlayingMode)
-        Section {
-            HStack(spacing: 9) {
-                Image(systemName: part.symbol)
-                    .foregroundStyle(Theme.accent)
-                    .frame(width: 22)
-                Text(part.rawValue)
-                Spacer()
-                if !entry.isDefault {
-                    Button("还原") { store.reset(part: part, mode: settings.nowPlayingMode) }
-                        .font(.caption.weight(.semibold))
-                }
-            }
-
-            layoutSlider("左右位置", value: entry.horizontalOffset, range: -72...72, suffix: " pt") { value in
-                var next = entry
-                next.horizontalOffset = value
-                store.update(next, for: part, mode: settings.nowPlayingMode)
-            }
-            layoutSlider("上下位置", value: entry.verticalOffset, range: -96...96, suffix: " pt") { value in
-                var next = entry
-                next.verticalOffset = value
-                store.update(next, for: part, mode: settings.nowPlayingMode)
-            }
-            layoutSlider("缩放", value: entry.scale, range: 0.72...1.28, suffix: "×") { value in
-                var next = entry
-                next.scale = value
-                store.update(next, for: part, mode: settings.nowPlayingMode)
-            }
-        }
-    }
-
     private func layoutSlider(
         _ title: String,
-        value: CGFloat,
+        value: Binding<CGFloat>,
         range: ClosedRange<CGFloat>,
-        suffix: String,
-        onChange: @escaping (CGFloat) -> Void
+        isScale: Bool = false
     ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(title)
                 Spacer()
-                Text(String(format: suffix == "×" ? "%.2f×" : "%+.0f pt", Double(value)))
+                Text(String(format: isScale ? "%.2f×" : "%.0f pt", Double(value.wrappedValue)))
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            Slider(
-                value: Binding(
-                    get: { Double(value) },
-                    set: { onChange(CGFloat($0)) }
-                ),
-                in: Double(range.lowerBound)...Double(range.upperBound)
-            )
+            Slider(value: value, in: range)
         }
     }
 }

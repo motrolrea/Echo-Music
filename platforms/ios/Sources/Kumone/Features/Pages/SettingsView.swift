@@ -263,10 +263,10 @@ struct SettingsView: View {
                 Button {
                     showPlayerLayoutEditor = true
                 } label: {
-                    Label("自定义当前播放器布局", systemImage: "slider.horizontal.3")
+                    Label("自定义歌词布局", systemImage: "slider.horizontal.3")
                 }
                 .frame(minHeight: 44)
-                Text("来自 Beans 的组件布局机制：封面、歌曲信息、歌词、进度、音量和播放控制可分别调整，并按播放器模式单独保存。")
+                Text("调整歌词缩放、歌词行距和当前选中歌词大小，所有播放器模式共用并自动保存。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

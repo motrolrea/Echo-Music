@@ -3,6 +3,9 @@ import SwiftUI
 // MARK: - Lyrics panel
 
 struct LyricsPanel: View {
+    #if os(iOS)
+    @ObservedObject private var lyricsLayout = PlayerLayoutStore.shared
+    #endif
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var lyricsCursor = PlayerService.shared.lyricsCursor
     @EnvironmentObject private var settings: SettingsManager
@@ -59,22 +62,25 @@ struct LyricsPanel: View {
         if let lyrics = player.lyrics, !lyrics.isEmpty {
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: 18) {
+                    LazyVStack(alignment: .leading, spacing: CodaLyricsLayout.spacing) {
                         Color.clear.frame(height: 120)
                         ForEach(lyrics.lines) { line in
                             lyricLine(line, isActive: line.id == activeIndex)
                                 .id(line.id)
+                                .codaLyricRow(line.id, active: activeIndex, browsing: isUserScrolling)
                         }
                         Color.clear.frame(height: 160)
                     }
+                    .codaLyricsContent()
                     .padding(.horizontal, 20)
                 }
+                .codaLyricsColumn(active: activeIndex)
                 .onChange(of: lyricsCursor.activeIndex) { index in
                     guard index != activeIndex else { return }
                     activeIndex = index
                     guard !isUserScrolling, let index else { return }
-                    withAnimation(.spring(response: 0.7, dampingFraction: 0.85)) {
-                        proxy.scrollTo(index, anchor: .center)
+                    withAnimation(CodaLyricsTiming.animation(to: activeIndex)) {
+                        proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.36))
                     }
                 }
                 .onAppear {
@@ -123,7 +129,7 @@ struct LyricsPanel: View {
         activeIndex = index
         guard let index else { return }
         DispatchQueue.main.async {
-            proxy.scrollTo(index, anchor: .center)
+            proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.36))
         }
     }
 
@@ -134,24 +140,15 @@ struct LyricsPanel: View {
             VStack(alignment: .leading, spacing: 3) {
                 if settings.lyricsAnnotation == .romaji, let romaji = line.romaji {
                     Text(romaji)
-                        .font(.system(size: isActive ? 12 : 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(isActive ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
                 }
-                if settings.lyricsAnnotation == .furigana, let segments = line.furigana, !segments.isEmpty {
-                    RubyText(
-                        segments: segments,
-                        size: isActive ? 16 : 14,
-                        weight: isActive ? .bold : .medium,
-                        color: isActive ? .primary : .secondary
-                    )
-                } else {
-                    Text(line.text.isEmpty ? "♪" : line.text)
-                        .font(.system(size: isActive ? 16 : 14, weight: isActive ? .bold : .medium))
-                        .foregroundStyle(isActive ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-                }
+                LyricMainText(line: line, isActive: isActive,
+                    font: .system(size: 30, weight: .bold),
+                    verbatim: settings.verbatimLyrics, color: .primary, rubySize: 30)
                 if settings.showLyricsTranslation, let translation = line.translation {
                     Text(translation)
-                        .font(.system(size: isActive ? 13 : 12))
+                        .font(.system(size: 13))
                         .foregroundStyle(isActive ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
                 }
             }

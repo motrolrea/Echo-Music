@@ -492,7 +492,7 @@ final class ListeningSyncStore: ObservableObject {
 
     var statusText: String {
         switch lastSyncSucceeded {
-        case true: return "已同步"
+        case true: return "上报已接收"
         case false: return "同步失败"
         case nil: return "待同步"
         }
@@ -504,7 +504,7 @@ final class ListeningSyncStore: ObservableObject {
             return "网易云音乐 · 读取失败"
         }
         switch lastSyncSucceeded {
-        case true: return "网易云音乐 · 已同步"
+        case true: return "网易云音乐 · 上报已接收"
         case false: return "网易云音乐 · 同步失败"
         case nil: return "网易云音乐 · 等待同步"
         }

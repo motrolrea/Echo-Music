@@ -342,7 +342,7 @@ struct AccountSyncView: View {
             Label("听歌同步", systemImage: "chart.bar.xaxis")
                 .font(.headline)
             HStack(spacing: 10) {
-                syncMetric(title: "本机已同步", value: syncStore.formattedDuration)
+                syncMetric(title: "本机已提交", value: syncStore.formattedDuration)
                 syncMetric(title: "歌曲数", value: "\(syncStore.syncedTrackCount)")
                 syncMetric(title: "状态", value: syncStore.platformStatusText)
             }
@@ -357,7 +357,7 @@ struct AccountSyncView: View {
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("播放歌曲达到有效时长后，Echo Music 会把匹配到的歌曲播放记录和时长同步到账号。没有可用账号音频时，LX 音源负责提供回退音频地址。")
+            Text("播放歌曲达到有效时长后，Echo Music 会提交实际收听时长。这里显示本机已提交的累计量，网易云听歌足迹的入账结果以官方统计为准。没有可用账号音频时，LX 音源负责提供回退音频地址。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 

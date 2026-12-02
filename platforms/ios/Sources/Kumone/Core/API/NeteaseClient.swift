@@ -156,7 +156,7 @@ final class NeteaseClient: @unchecked Sendable {
         let apiPath = "/api" + path
         var body = payload
         var header: [String: String] = [
-            "os": "pc",
+            "os": cookieOverrides["os"] ?? "pc",
             "appver": "3.1.17",
             "osver": "Version 14.0 (Build 23A344)",
             "deviceId": Self.deviceID,
