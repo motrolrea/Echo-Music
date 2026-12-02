@@ -478,12 +478,15 @@ private struct WorkoutMapCard: View {
     }
 
     /// 用系统 Apple 地图 App 打开当前位置，系统会按地区自动选择本地地图服务商。
+    /// `q` 必须是坐标本身：写成文字会让地图 App 当成搜索词去猜一个地点，
+    /// 落点就会和真实定位（蓝点）错开。
     static func appleMapsURL(coordinate: CLLocationCoordinate2D) -> URL {
         var components = URLComponents(string: "https://maps.apple.com/")!
+        let value = "\(coordinate.latitude),\(coordinate.longitude)"
         components.queryItems = [
-            URLQueryItem(name: "ll", value: "\(coordinate.latitude),\(coordinate.longitude)"),
-            URLQueryItem(name: "q", value: "当前锻炼位置"),
-            URLQueryItem(name: "z", value: "16")
+            URLQueryItem(name: "ll", value: value),
+            URLQueryItem(name: "q", value: value),
+            URLQueryItem(name: "z", value: "17")
         ]
         return components.url ?? URL(string: "https://maps.apple.com/")!
     }

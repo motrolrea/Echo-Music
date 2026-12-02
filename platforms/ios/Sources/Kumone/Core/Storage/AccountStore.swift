@@ -67,9 +67,36 @@ final class AccountStore: ObservableObject {
         let day = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
         let key = "moumusic.netease.signedIn.\(uid)"
         guard UserDefaults.standard.double(forKey: key) != day else { return }
-        guard let gained = await NeteaseAPI.dailySignIn() else { return }
+        guard let gained = await NeteaseAPI.dailySignIn() else {
+            DiagnosticLogStore.shared.append(
+                level: .error, category: "网易云", message: "每日签到失败",
+                detail: "接口没有返回成功状态，可能是登录态失效或网络异常。"
+            )
+            return
+        }
         UserDefaults.standard.set(day, forKey: key)
         if gained > 0 { ToastCenter.shared.show("网易云每日签到成功，经验 +\(gained)") }
+    }
+
+    /// 打开「每日自动签到」开关时立刻试一次，并明确反馈结果。
+    func signInNeteaseToday() async {
+        guard hasAuthCookie else {
+            ToastCenter.shared.show("请先登录网易云账号")
+            return
+        }
+        guard let gained = await NeteaseAPI.dailySignIn() else {
+            DiagnosticLogStore.shared.append(
+                level: .error, category: "网易云", message: "手动签到失败",
+                detail: "登录态可能已过期，请重新登录网易云。"
+            )
+            ToastCenter.shared.show("网易云签到失败，请重新登录后再试")
+            return
+        }
+        let day = Calendar.current.startOfDay(for: .now).timeIntervalSince1970
+        if let uid = profile?.userId {
+            UserDefaults.standard.set(day, forKey: "moumusic.netease.signedIn.\(uid)")
+        }
+        ToastCenter.shared.show(gained > 0 ? "网易云每日签到成功，经验 +\(gained)" : "今天已经签到过了")
     }
 
     func ensureVIPInfo() async {

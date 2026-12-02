@@ -122,7 +122,8 @@ final class CodaLyricGeometry: ObservableObject {
 @MainActor enum CodaLyricsLayout {
     static var spacing: CGFloat {
         #if os(iOS)
-        return PlayerLayoutStore.shared.lyricsLineSpacing * PlayerLayoutStore.shared.lyricsCurrentLineFontSize / 36 * PlayerLayoutStore.shared.lyricsScale
+        return PlayerLayoutStore.shared.lyricsLineSpacing
+            * PlayerLayoutStore.shared.lyricsCurrentLineFontSize / 36
         #else
         return 25 * 30 / 36
         #endif

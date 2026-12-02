@@ -131,21 +131,24 @@ enum NeteaseAPI {
         let profile: UserProfile?
     }
 
-    private struct SignInResponse: Decodable {
-        let code: Int
-        let point: Int?
-        let msg: String?
-    }
-
     /// 每日签到 (`/point/dailyTask`, type 0 = 安卓 3 点经验, 1 = 网页 2 点经验; per NeteaseCloudMusicApi).
     /// Returns the experience gained, 0 when already signed in today, nil on failure.
     static func dailySignIn() async -> Int? {
         var gained = 0
         var anyOK = false
         for type in [0, 1] {
-            guard let response = try? await weapi(SignInResponse.self, "/point/dailyTask", ["type": type]) else { continue }
-            if response.code == 200 { anyOK = true; gained += response.point ?? 0 }
-            if response.code == -2 { anyOK = true }
+            // 用原始 JSON 解析而不是严格 Decodable：不同客户端版本的 point/msg
+            // 类型并不一致，严格解码失败会让签到静默变成「没用」。
+            guard let data = try? await client.weapi("/point/dailyTask", ["type": type]),
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let code = intValue(root["code"]) else { continue }
+            if code == 200 {
+                anyOK = true
+                gained += intValue(root["point"]) ?? 0
+            } else if code == -2 {
+                // 今天已经签过。
+                anyOK = true
+            }
         }
         return anyOK ? gained : nil
     }
@@ -996,13 +999,17 @@ enum NeteaseAPI {
     }
 
     static func subscribeArtist(id: Int, subscribe: Bool) async throws {
-        if subscribe {
-            _ = try await weapi(CodeOnly.self, "/v1/artist/sub",
-                                ["artistId": id, "rqRefer": ""])
-        } else {
-            _ = try await weapi(CodeOnly.self, "/artist/unsub",
-                                ["artistIds": "[\(id)]", "rqRefer": ""])
-        }
+        // 与 Coda / 网页端一致：sub 和 unsub 都走 /artist/sub|unsub，
+        // 同时带 artistId 与 artistIds（字符串形式），并把 os 覆盖成 web。
+        // 只用 /v1/artist/sub 或只传单个参数会被服务端判为「参数错误」。
+        let payload: [String: Any] = [
+            "artistId": String(id),
+            "artistIds": "[\(id)]",
+            "rqRefer": ""
+        ]
+        let data = try await client.weapi("/artist/\(subscribe ? "sub" : "unsub")",
+                                          payload, cookieOverrides: ["os": "web"])
+        _ = try client.decoded(CodeOnly.self, from: data)
     }
 
     struct ToplistArtistResponse: Decodable {

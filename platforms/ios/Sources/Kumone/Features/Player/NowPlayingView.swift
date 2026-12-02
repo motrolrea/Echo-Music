@@ -140,7 +140,7 @@ struct NowPlayingView: View {
                             .background(.white.opacity(0.14), in: Circle())
                     }
                     .buttonStyle(.pressable)
-                    .padding(.top, 20)
+                    .padding(.top, chromeTopPadding)
                     .padding(.leading, 20)
                 }
             }
@@ -165,7 +165,7 @@ struct NowPlayingView: View {
                         nowPlayingMoreMenu
                     }
                 }
-                .padding(.top, 20)
+                .padding(.top, chromeTopPadding)
                 .padding(.trailing, 20)
             }
             #if os(iOS)
@@ -386,22 +386,33 @@ struct NowPlayingView: View {
     /// 唱片架背景：像网页预览一样，用当前封面做大幅模糊底图，
     /// 再压暗四周，让立着的唱片成为画面主体。
     private var shelfBackdrop: some View {
-        ZStack {
-            Color.black
+        // 浅色模式（iPad 常驻播放器）把底色抬到中灰，避免整块近黑与左侧
+        // 浅色功能栏形成生硬的明暗断层；深色模式保持原来的沉浸黑。
+        #if os(iOS)
+        let isLight = colorScheme == .light
+        #else
+        let isLight = false
+        #endif
+        return ZStack {
+            isLight ? Color(white: 0.34) : Color.black
             if let artworkImage {
                 Image(platformImage: artworkImage)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
                     .scaleEffect(1.18)
                     .blur(radius: 64, opaque: true)
-                    .opacity(0.9)
+                    .opacity(isLight ? 0.5 : 0.9)
             }
             RadialGradient(
-                colors: [.black.opacity(0.02), .black.opacity(0.42), .black.opacity(0.80)],
+                colors: isLight
+                    ? [.white.opacity(0.06), .black.opacity(0.20), .black.opacity(0.55)]
+                    : [.black.opacity(0.02), .black.opacity(0.42), .black.opacity(0.80)],
                 center: .center, startRadius: 40, endRadius: 640
             )
             LinearGradient(
-                colors: [.black.opacity(0.58), .black.opacity(0.12), .black.opacity(0.90)],
+                colors: isLight
+                    ? [.black.opacity(0.30), .white.opacity(0.12), .black.opacity(0.50)]
+                    : [.black.opacity(0.58), .black.opacity(0.12), .black.opacity(0.90)],
                 startPoint: .top, endPoint: .bottom
             )
         }
@@ -860,6 +871,14 @@ struct NowPlayingView: View {
         #endif
     }
 
+    /// iPad 全屏时右上角按钮与左侧展开按钮齐平。
+    private var chromeTopPadding: CGFloat {
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .pad, fillsWindow { return 26 }
+        #endif
+        return 20
+    }
+
     /// iPad 全屏（功能栏收起）时左上角浮着展开按钮，标题要往右让开。
     private var topChromeLeadingInset: CGFloat {
         #if os(iOS)
@@ -890,18 +909,21 @@ struct NowPlayingView: View {
         let showsSideLyrics = shelfIsPad && fillsWindow && size.width > size.height
         let sideWidth = showsSideLyrics ? size.width * 0.49 : 0
         return HStack(spacing: 0) {
-            shelfMainLayout(size: CGSize(width: size.width - sideWidth, height: size.height),
+            shelfMainLayout(size: CGSize(width: size.width - (showsSideLyrics ? sideWidth : 0),
+                                         height: size.height),
                             showsSideLyrics: showsSideLyrics)
-            shelfSideLyrics
-                .frame(width: sideWidth, height: size.height)
-                .opacity(showsSideLyrics ? 1 : 0)
-                .offset(x: showsSideLyrics ? 0 : size.width * 0.09,
-                        y: showsSideLyrics ? 0 : size.height * 0.12)
-                .clipped()
-                .allowsHitTesting(showsSideLyrics)
+            // 半屏时不再生成右侧歌词栏：它带逐行 GeometryReader + 模糊，一直挂在
+            // 0 宽的位置上会让半屏↔全屏的切换明显掉帧。
+            if showsSideLyrics {
+                shelfSideLyrics
+                    .frame(width: sideWidth, height: size.height)
+                    .transition(.asymmetric(
+                        insertion: .move(edge: .bottom).combined(with: .opacity),
+                        removal: .opacity
+                    ))
+            }
         }
         .frame(width: size.width, height: size.height)
-        .animation(.timingCurve(0.22, 0.8, 0.3, 1, duration: 0.62), value: showsSideLyrics)
         .task(id: shelfFocusTrack?.id) {
             await loadShelfFocusLyrics()
         }
@@ -913,6 +935,10 @@ struct NowPlayingView: View {
         let lines = isCurrent ? lyricLines.map(\.text)
             : (shelfFocusTrack.flatMap { shelfFocusLyrics[$0.id] } ?? [])
         let active = isCurrent ? (lyricsCursor.activeIndex ?? 0) : 0
+        let activeSize = playerLayout.lyricsCurrentLineFontSize
+        let inactiveSize = playerLayout.lyricsInactiveLineFontSize
+        let activeColor = settings.lyricsCurrentColor
+        let inactiveColor = settings.lyricsInactiveColor
         return GeometryReader { geo in
             ScrollViewReader { scroll in
                 ScrollView(.vertical, showsIndicators: false) {
@@ -920,7 +946,7 @@ struct NowPlayingView: View {
                         if lines.isEmpty {
                             Text(shelfFocusTrack.flatMap { shelfFocusLyrics[$0.id] } == nil && !isCurrent
                                  ? "歌词加载中" : "暂无歌词")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(inactiveColor)
                         } else {
                             ForEach(lines.indices, id: \.self) { index in
                                 Group {
@@ -931,19 +957,20 @@ struct NowPlayingView: View {
                                             line: line,
                                             words: settings.verbatimLyrics && line.hasVerbatimTimings
                                                 ? (line.words ?? []) : [],
-                                            size: index == active ? 28.5 : 18,
+                                            size: index == active ? activeSize : inactiveSize,
                                             weight: index == active ? .semibold : .regular,
+                                            color: index == active ? activeColor : inactiveColor,
                                             alignment: .left,
                                             playing: index == active && player.isPlaying && settings.verbatimLyrics
                                         )
                                     } else {
                                         Text(lines[index])
-                                            .font(.system(size: index == active ? 28.5 : 18,
+                                            .font(.system(size: index == active ? activeSize : inactiveSize,
                                                           weight: index == active ? .semibold : .regular))
+                                            .foregroundStyle(index == active ? activeColor : inactiveColor)
                                     }
                                 }
-                                .foregroundStyle(Color.primary)
-                                .opacity(index == active ? 1 : 0.4)
+                                .opacity(index == active ? 1 : 0.55)
                                 .lineLimit(2)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
@@ -975,6 +1002,11 @@ struct NowPlayingView: View {
                 }
                 .onAppear { scroll.scrollTo(active, anchor: UnitPoint(x: 0.5, y: 0.42)) }
             }
+            .background {
+                // 右侧歌词单独压一层柔和暗色，避免浅色播放器底色上黑字糊成一片。
+                LinearGradient(colors: [.clear, .black.opacity(colorScheme == .light ? 0.24 : 0.14), .clear],
+                               startPoint: .top, endPoint: .bottom)
+            }
         }
     }
 
@@ -985,14 +1017,14 @@ struct NowPlayingView: View {
         let controlsHeight: CGFloat = vocal ? (landscape ? 108 : 146) : (landscape ? 86 : 98)
         // 竖屏歌词整体再上移 15pt：加高容器顶部留白（内容顶部对齐），
         // 这样只看歌词上移，下方进度与控制在原位。
-        let lyricsHeight: CGFloat = shelfIsPad ? 108 : (landscape ? 69.5 : 89)
+        let lyricsHeight: CGFloat = shelfIsPad ? 108 : (landscape ? 69.5 : 99)
         // 全屏时左上角有展开/关闭按钮，标题左右都要避开。
         let headerInset: CGFloat = (embedded && !fillsWindow) ? 28 : 78
         return VStack(spacing: 2) {
             shelfTrackHeader
                 .padding(.horizontal, headerInset)
                 .padding(.top, 6)
-                .offset(y: shelfIsPad ? 8 : 0)
+                .offset(y: shelfIsPad ? (fillsWindow ? 20 : 8) : 0)
 
             RecordShelfView(
                 tracks: player.activeQueue,
@@ -1018,11 +1050,15 @@ struct NowPlayingView: View {
             .padding(.horizontal, !shelfIsPad && landscape ? -18 : 0)
             .clipped()
 
-            shelfLyricsPreview(landscape: landscape)
-                .frame(height: showsSideLyrics ? 0 : lyricsHeight, alignment: .top)
-                .opacity(showsSideLyrics ? 0 : 1)
-                .clipped()
-                .padding(.bottom, showsSideLyrics ? 0 : (shelfIsPad ? 17 : (landscape ? 5 : 10)))
+            if showsSideLyrics {
+                // 歌词已经移到右侧栏，这里只留一点缝给底部控件。
+                Color.clear.frame(height: 8)
+            } else {
+                shelfLyricsPreview(landscape: landscape)
+                    .frame(height: lyricsHeight, alignment: .top)
+                    .clipped()
+                    .padding(.bottom, shelfIsPad ? 17 : (landscape ? 5 : 10))
+            }
 
             VStack(spacing: landscape ? 6 : 10) {
                 NowPlayingScrubber(onShowQuality: nil)
@@ -1056,7 +1092,7 @@ struct NowPlayingView: View {
         }
         .padding(.horizontal, 18)
         .padding(.top, 8)
-        .padding(.bottom, shelfIsPad ? 6 : 0)
+        .padding(.bottom, shelfIsPad ? (fillsWindow ? 26 : 6) : 0)
         .frame(width: size.width, height: size.height, alignment: .top)
         .clipped()
     }
@@ -1100,30 +1136,35 @@ struct NowPlayingView: View {
         let active = isCurrent ? (lyricsCursor.activeIndex ?? 0) : 0
         let loading = !isCurrent && (focusTrack.map { shelfFocusLyrics[$0.id] == nil } ?? false)
         let bigSize: CGFloat = shelfIsPad ? 20 : (landscape ? 15 : 16)
-        let smallSize: CGFloat = shelfIsPad ? 15 : (landscape ? 11 : 12)
+        let activeScale = playerLayout.lyricsCurrentLineFontSize / 30
+        let inactiveScale = playerLayout.lyricsInactiveLineFontSize / 30
+        let rowHeight: CGFloat = shelfIsPad ? 26 : 21
         return VStack(spacing: shelfIsPad ? 4 : (landscape ? 2.5 : 3)) {
             ForEach(-1...1, id: \.self) { offset in
                 let index = active + offset
                 let text = lines.isEmpty
                     ? (offset == 0 ? (loading ? "歌词加载中" : "暂无歌词") : " ")
                     : (lines.indices.contains(index) ? lines[index] : " ")
+                let scale = offset == 0 ? activeScale : inactiveScale
+                let lineColor = offset == 0 ? settings.lyricsCurrentColor : settings.lyricsInactiveColor
                 Group {
                     if isCurrent, let lyricLines = player.lyrics?.lines, lyricLines.indices.contains(index) {
                         let line = lyricLines[index]
                         KaraokeLyricLine(line: line,
                             words: settings.verbatimLyrics && line.hasVerbatimTimings ? (line.words ?? []) : [],
-                            size: (offset == 0 ? bigSize : smallSize) * playerLayout.lyricsCurrentLineFontSize / 30 * playerLayout.lyricsScale,
-                            weight: .semibold, alignment: .center,
+                            size: bigSize * scale,
+                            weight: .semibold, color: lineColor, alignment: .center,
                             playing: offset == 0 && player.isPlaying && settings.verbatimLyrics)
                     } else {
-                        Text(text).font(.system(size: offset == 0 ? bigSize : smallSize))
+                        Text(text).font(.system(size: bigSize * scale))
+                            .foregroundStyle(lineColor)
                     }
                 }
                     .opacity(offset == 0 ? 1 : 0.58)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity)
-                    .frame(height: shelfIsPad ? 26 : 21)
+                    .frame(height: rowHeight * scale)
             }
         }
         .padding(.horizontal, shelfIsPad ? 40 : 16)
@@ -1488,7 +1529,10 @@ struct NowPlayingView: View {
 
     private var compactTitleTopPadding: CGFloat {
         #if os(iOS)
-        return NowPlayingPresentationMetrics.immersiveHeaderTopInset
+        // iPad 全屏时左上角浮着功能栏展开按钮，标题行跟着它一起往下让一点，
+        // 之前贴在最顶部会和圆角按钮错位。
+        let padExtra: CGFloat = (UIDevice.current.userInterfaceIdiom == .pad && fillsWindow) ? 12 : 0
+        return NowPlayingPresentationMetrics.immersiveHeaderTopInset + padExtra
         #else
         return 18
         #endif
@@ -2016,16 +2060,26 @@ struct LyricMainText: View {
     #endif
     private var size: CGFloat {
         #if os(iOS)
-        return rubySize * layout.lyricsCurrentLineFontSize / 30 * layout.lyricsScale
+        let base = isActive ? layout.lyricsCurrentLineFontSize : layout.lyricsInactiveLineFontSize
+        return rubySize * base / 30
         #else
         return rubySize
+        #endif
+    }
+
+    private var displayColor: Color {
+        #if os(iOS)
+        let base = isActive ? settings.lyricsCurrentColor : settings.lyricsInactiveColor
+        return base.opacity(isActive ? 1 : inactiveOpacity)
+        #else
+        return color.opacity(isActive ? 1 : inactiveOpacity)
         #endif
     }
     var body: some View {
         KaraokeLyricLine(line: line,
             words: verbatim && line.hasVerbatimTimings ? (line.words ?? []) : [],
             size: size, weight: .bold,
-            color: color.opacity(isActive ? 1 : inactiveOpacity),
+            color: displayColor,
             playing: isActive && verbatim && player.isPlaying)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
@@ -2696,7 +2750,26 @@ private struct CompactTrackHeader: View {
                         Label("歌词样式：\(settings.lyricsDisplayStyle.displayName)", systemImage: "textformat")
                     }
 
-                    PlayerPlaybackModeMenu()
+            // 沉浸模式也要能直接换播放器样式（唱片架 / 简洁 / 黑胶等）。
+            Menu {
+                ForEach(NowPlayingMode.pickerCases) { mode in
+                    Button {
+                        withAnimation(AppAnimation.standard) {
+                            settings.nowPlayingMode = mode
+                        }
+                    } label: {
+                        if mode == settings.nowPlayingMode {
+                            Label(mode.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(mode.displayName)
+                        }
+                    }
+                }
+            } label: {
+                Label("播放器样式", systemImage: "rectangle.3.group")
+            }
+
+            PlayerPlaybackModeMenu()
 
 #if os(iOS)
                     Button {
@@ -3001,6 +3074,9 @@ private struct CompactSecondaryControls: View {
 private struct CompactQueueContent: View {
     @EnvironmentObject private var player: PlayerService
     @State private var queueAnchor = UUID()
+    /// 点“定位当前”后短暂点亮当前歌曲那一行，避免滚过去了却看不出是它。
+    @State private var locatesCurrent = false
+    @State private var locateHighlightTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -3042,6 +3118,7 @@ private struct CompactQueueContent: View {
                     withAnimation(.easeInOut(duration: 0.3)) {
                         queueAnchor = UUID()
                     }
+                    flashCurrentRow()
                 } label: {
                     Label("定位当前", systemImage: "scope")
                         .font(.caption.weight(.semibold))
@@ -3069,11 +3146,18 @@ private struct CompactQueueContent: View {
                             CompactQueueRow(track: current, isCurrent: true)
                                 .id("queue-current")
                                 .modifier(QueueRowChrome())
+                                .listRowBackground(currentRowBackground)
                         }
                         ForEach(Array(player.upcomingTracks.enumerated()), id: \.element.playbackKey) { _, track in
                             CompactQueueRow(track: track)
                                 .id(track.playbackKey)
                                 .modifier(QueueRowChrome())
+                                // 自带拖拽预览是纯黑无边缘的快照，换成圆角描边的浮动卡片。
+                                .onDrag {
+                                    NSItemProvider(object: track.playbackKey as NSString)
+                                } preview: {
+                                    QueueDragPreview(track: track)
+                                }
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                     Button(role: .destructive) {
                                         player.removeFromUpcoming(track)
@@ -3111,6 +3195,27 @@ private struct CompactQueueContent: View {
             }
         }
         .padding(.top, 6)
+    }
+
+    /// 当前行的高亮底：默认透明，定位后亮一下再淡出。
+    private var currentRowBackground: some View {
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(Theme.accent.opacity(locatesCurrent ? 0.20 : 0))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Theme.accent.opacity(locatesCurrent ? 0.65 : 0), lineWidth: 1)
+            }
+            .padding(.vertical, 2)
+    }
+
+    private func flashCurrentRow() {
+        locateHighlightTask?.cancel()
+        withAnimation(.easeOut(duration: 0.18)) { locatesCurrent = true }
+        locateHighlightTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_400_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.45)) { locatesCurrent = false }
+        }
     }
 
     private func modeButton(
@@ -3197,6 +3302,45 @@ private struct QueueRowChrome: ViewModifier {
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
+    }
+}
+
+/// 长按拖动队列歌曲时的浮起预览：圆角、描边、投影，而不是系统的纯黑快照。
+private struct QueueDragPreview: View {
+    let track: Track
+
+    var body: some View {
+        HStack(spacing: 11) {
+            CachedAsyncImage(url: track.album.picUrl?.resizedImageURL(120), animated: false)
+                .frame(width: 46, height: 46)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(track.name)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Text(track.artistNames)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.6))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(width: 320)
+        .background {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(LinearGradient(colors: [Color(white: 0.24), Color(white: 0.15)],
+                                     startPoint: .top, endPoint: .bottom))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8)
+                }
+                .shadow(color: .black.opacity(0.38), radius: 14, y: 7)
+        }
+        .environment(\.colorScheme, .dark)
     }
 }
 

@@ -15,6 +15,16 @@ struct SettingsView: View {
     @ObservedObject private var playerAmbience = PlayerAmbienceStore.shared
 #endif
     @State private var cacheSize = "计算中…"
+
+    private var lyricsCurrentColorBinding: Binding<Color> {
+        Binding(get: { settings.lyricsCurrentColor },
+                set: { settings.lyricsCurrentColorHex = $0.hexString })
+    }
+
+    private var lyricsInactiveColorBinding: Binding<Color> {
+        Binding(get: { settings.lyricsInactiveColor },
+                set: { settings.lyricsInactiveColorHex = $0.hexString })
+    }
     @State private var isClearingCache = false
     @State private var cacheProgress: Double?
     @State private var cacheClearMessage: String?
@@ -127,6 +137,10 @@ struct SettingsView: View {
                     }
                 Toggle("播放暂停淡入淡出", isOn: $fadeEnabled)
                 Toggle("网易云每日自动签到", isOn: $neteaseAutoSignIn)
+                    .onChange(of: neteaseAutoSignIn) { enabled in
+                        guard enabled else { return }
+                        Task { await AccountStore.shared.signInNeteaseToday() }
+                    }
                 Toggle("启动时自动播放上次歌曲", isOn: $autoPlayLast)
                 Toggle("在迷你播放器左右滑动切歌", isOn: $miniPlayerSwipeTracks)
                 Text("开启后，在底栏迷你播放器上向左或向右滑动即可切换上/下一首；纵向滑动仍然是展开播放页。")
@@ -434,6 +448,8 @@ struct SettingsView: View {
                         .monospacedDigit()
                 }
                 Slider(value: $settings.lyricsOffset, in: -2...2, step: 0.05)
+                ColorPicker("正在唱的歌词颜色", selection: lyricsCurrentColorBinding, supportsOpacity: false)
+                ColorPicker("其他歌词颜色", selection: lyricsInactiveColorBinding, supportsOpacity: false)
 #if os(macOS)
                 Toggle("桌面歌词", isOn: $settings.showDesktopLyrics)
                 Toggle("桌面歌词水平居中", isOn: $settings.desktopLyricsCentered)
@@ -441,6 +457,19 @@ struct SettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
 #endif
+            }
+
+            settingsGroup("锁屏设置") {
+                Toggle("锁屏沉浸式封面", isOn: $settings.lockScreenImmersiveArtwork)
+                Toggle("锁屏动态效果", isOn: $settings.lockScreenAnimatedArtworkAutoPlay)
+                if settings.lockScreenAnimatedArtworkAutoPlay {
+                    Toggle("动态封面使用低分辨率", isOn: $settings.lockScreenAnimatedArtworkLowResolution)
+                        .padding(.leading, 12)
+                }
+                Text("动态锁屏封面只影响锁屏与灵动岛展示，不会改变实际播放的音质。低电量模式下系统可能自动停用动态效果。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             settingsGroup("存储与下载") {

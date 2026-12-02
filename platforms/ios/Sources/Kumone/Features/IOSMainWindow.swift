@@ -22,6 +22,8 @@ public struct IOSMainWindow: View {
     @AppStorage(AppAppearanceKeys.floatingEffects) private var floatingEffects = false
     @ObservedObject private var backgroundStore = BackgroundImageStore.shared
     @ObservedObject private var dynamicWallpaper = DynamicWallpaperStore.shared
+    /// 本机收藏的歌单：iPad 侧栏也要和手机歌单页一样能直接进入。
+    @ObservedObject private var favorites = FavoritesStore.shared
     @Namespace private var nowPlayingTransition
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -281,7 +283,9 @@ public struct IOSMainWindow: View {
     }
 
     private var padLayoutAnimation: Animation {
-        .timingCurve(0.22, 0.8, 0.3, 1, duration: 0.62)
+        // 0.62s 的整页尺寸动画会让 Metal 唱片架连续几十帧重排，肉眼可见掉帧；
+        // 缩短到 0.42s 并保持同一条缓动曲线，观感仍然连贯。
+        .timingCurve(0.22, 0.8, 0.3, 1, duration: 0.42)
     }
 
     private var padHomePlatform: LXCatalogPlatform {
@@ -409,6 +413,20 @@ public struct IOSMainWindow: View {
                                 }
                             }
                         }
+                        if !favoritePlaylists.isEmpty {
+                            Text("收藏的歌单")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(PadSidebarPalette.secondaryText)
+                                .padding(.horizontal, 22)
+                                .padding(.top, 10)
+                                .padding(.bottom, 2)
+                            ForEach(favoritePlaylists.prefix(5)) { item in
+                                padSidebarLink(title: item.name, icon: "bookmark",
+                                               active: false) {
+                                    openFavoritePlaylist(item)
+                                }
+                            }
+                        }
                     }
 
                     padSidebarSection("播放列表") {
@@ -445,6 +463,37 @@ public struct IOSMainWindow: View {
     /// 歌单栏里最多展示的已同步歌单数，再多就去「所有歌单」看。
     private var sidebarPlaylists: [PlaylistSummary] {
         Array((account.createdPlaylists + account.subscribedPlaylists).prefix(5))
+    }
+
+    /// 本机收藏的歌单，与手机歌单页的「收藏的歌单」是同一份数据。
+    private var favoritePlaylists: [FavoriteCollection] {
+        favorites.items.filter { $0.kind == .playlist }
+    }
+
+    private func favoritePlaylistDestination(_ item: FavoriteCollection) -> Destination? {
+        let source = item.source.lowercased()
+        if ["wy", "163", "netease", "neteasecloudmusic", "cloudmusic"].contains(source),
+           let id = Int(item.providerID) {
+            return .playlist(id)
+        }
+        switch source {
+        case "kw", "kuwo": return .lxPlaylist(source: .kw, id: item.providerID)
+        case "kg", "kugou": return .lxPlaylist(source: .kg, id: item.providerID)
+        case "tx", "qq", "qqmusic", "qq-music": return .lxPlaylist(source: .tx, id: item.providerID)
+        case "mg", "migu": return .lxPlaylist(source: .mg, id: item.providerID)
+        case "sd", "soda", "qishui": return .lxPlaylist(source: .sd, id: item.providerID)
+        default: return nil
+        }
+    }
+
+    private func openFavoritePlaylist(_ item: FavoriteCollection) {
+        guard let destination = favoritePlaylistDestination(item) else { return }
+        padShelfActive = false
+        selectedTab = .playlists
+        playlistsPath = NavigationPath()
+        DispatchQueue.main.async {
+            playlistsPath.append(destination)
+        }
     }
 
     private func openPlaylist(_ id: Int) {
@@ -1200,9 +1249,13 @@ struct IOSMiniPlayerBar: View {
     @EnvironmentObject private var player: PlayerService
     @AppStorage("moumusic.miniPlayerSwipeTracks") private var swipeTracksEnabled = true
     let presentation: Presentation
+    /// 横滑时整条迷你播放器跟手位移，松手后整框滑出、下一首从另一侧滑入。
+    @State private var dragOffset: CGFloat = 0
+    @State private var isSwitchingTrack = false
 
     var body: some View {
         playerBarSurface
+            .offset(x: dragOffset)
             .simultaneousGesture(expandGesture)
     }
 
@@ -1353,6 +1406,13 @@ struct IOSMiniPlayerBar: View {
 
     private var expandGesture: some Gesture {
         DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                guard swipeTracksEnabled, !player.isFMMode, !isSwitchingTrack,
+                      abs(dx) > abs(dy) * 1.2 else { return }
+                dragOffset = dx
+            }
             .onEnded { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
@@ -1361,12 +1421,13 @@ struct IOSMiniPlayerBar: View {
                    !player.isFMMode,
                    abs(dx) > abs(dy) * 1.4,
                    abs(dx) > 56 || abs(value.predictedEndTranslation.width) > 150 {
-                    if dx < 0 {
-                        player.next()
-                    } else {
-                        player.previous()
-                    }
+                    commitSwipe(direction: dx < 0 ? 1 : -1)
                     return
+                }
+                if dragOffset != 0 {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                        dragOffset = 0
+                    }
                 }
                 guard NowPlayingPresentationMetrics.shouldExpandFromMiniPlayer(
                     translation: dy,
@@ -1374,6 +1435,33 @@ struct IOSMiniPlayerBar: View {
                 ) else { return }
                 showNowPlaying()
             }
+    }
+
+    /// 整条圆角播放器滑出屏幕，换歌后从反方向滑入，而不是原地瞬间换字。
+    private func commitSwipe(direction: CGFloat) {
+        guard !isSwitchingTrack else { return }
+        isSwitchingTrack = true
+        let fly: CGFloat = direction * 440
+        withAnimation(.easeIn(duration: 0.2)) {
+            dragOffset = fly
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 210_000_000)
+            if direction > 0 {
+                player.next()
+            } else {
+                player.previous()
+            }
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                dragOffset = -fly
+            }
+            withAnimation(.spring(response: 0.44, dampingFraction: 0.88)) {
+                dragOffset = 0
+            }
+            isSwitchingTrack = false
+        }
     }
 
     private func showNowPlaying() {

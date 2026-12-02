@@ -583,6 +583,9 @@ final class PlayerService: ObservableObject {
         private var anchorPosition: TimeInterval = 0
         private var anchorUptime = ProcessInfo.processInfo.systemUptime
         private var rate: Double = 0
+        /// 两次重锚之间最多外推这么久。引擎在 seek / 缓冲 / 卡顿时采样会停摆，
+        /// 无上限外推会让歌词跑到人声前面，切歌和拖动进度条后尤其明显。
+        private let maxExtrapolation: TimeInterval = 0.5
 
         mutating func reanchor(to position: TimeInterval, rate: Double,
                                at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
@@ -593,7 +596,7 @@ final class PlayerService: ObservableObject {
 
         func position(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
                       duration: TimeInterval) -> TimeInterval {
-            let elapsed = max(uptime - anchorUptime, 0)
+            let elapsed = min(max(uptime - anchorUptime, 0), maxExtrapolation)
             let estimated = max(anchorPosition + elapsed * rate, 0)
             guard duration.isFinite, duration > 0 else { return estimated }
             return min(estimated, duration)
@@ -615,7 +618,12 @@ final class PlayerService: ObservableObject {
     private var lyricReferenceTime: TimeInterval { lyricDisplayTime }
 
     private var lyricClockRate: Double {
-        isPlaying && engine.timeControlStatus == .playing ? Double(engine.rate) : 0
+        // 缓冲 / 寻址 / 暂停时引擎的 rate 仍是请求值（通常是 1），
+        // 拿它外推会让歌词在声音停住时继续前进，所以状态不对就按 0 处理。
+        guard isPlaying, !isBuffering, engine.currentItem != nil,
+              engine.timeControlStatus == .playing else { return 0 }
+        let rate = Double(engine.rate)
+        return rate.isFinite ? max(rate, 0) : 0
     }
 
     /// 让歌词时钟以 position 为新锚点，并立即刷新一次当前行。
@@ -634,6 +642,35 @@ final class PlayerService: ObservableObject {
     private func clearPendingLyricSeek() {
         pendingLyricSeek = nil
         pendingLyricSeekDeadline = Date.distantPast
+    }
+
+    /// seek / 缓冲结束后，等引擎真正稳定在某个位置再强制把歌词时钟锚过去。
+    /// 流媒体的 seek 回调常常早于解码器就位，只靠 0.1s 采样会让歌词短暂偏几行，
+    /// 与 Coda 的 `scheduleLyricsResync` 是同一套思路。
+    private var lyricResyncTask: Task<Void, Never>?
+
+    private func scheduleLyricResync() {
+        lyricResyncTask?.cancel()
+        lyricResyncTask = Task { @MainActor [weak self] in
+            for delay in [0, 300, 800, 1800] as [UInt64] {
+                if delay > 0 {
+                    try? await Task.sleep(nanoseconds: delay * 1_000_000)
+                    guard !Task.isCancelled else { return }
+                }
+                self?.resyncLyricsToEngine(force: delay == 0)
+            }
+        }
+    }
+
+    private func resyncLyricsToEngine(force: Bool) {
+        guard !isScrubbing, !seekInFlight, pendingLyricSeek == nil,
+              engine.currentItem != nil else { return }
+        let seconds = engine.currentTime().seconds
+        guard seconds.isFinite, seconds >= 0 else { return }
+        let drift = abs(lyricClock.position(duration: duration) - seconds)
+        guard force || drift > 0.15 else { return }
+        lyricClock.reanchor(to: seconds, rate: lyricClockRate)
+        updateLyricsCursor(at: seconds)
     }
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
@@ -869,6 +906,10 @@ final class PlayerService: ObservableObject {
                 let position = self.isRestoringSeek ? self.progress
                     : (self.pendingLyricSeek ?? self.livePlaybackTime)
                 self.syncLyrics(at: position)
+                if self.engine.timeControlStatus == .playing, !self.isBuffering,
+                   !self.isScrubbing, self.pendingLyricSeek == nil {
+                    self.scheduleLyricResync()
+                }
             }
         }
 
@@ -1245,6 +1286,7 @@ final class PlayerService: ObservableObject {
         progress = seconds
         // 引擎要过一会儿才真的跳过去：先让歌词时钟锚在目标时间。
         beginLyricSeek(to: seconds)
+        scheduleLyricResync()
         NowPlayingManager.shared.updateElapsed(
             seconds,
             rate: isPlaying ? Double(playbackRate) : 0
@@ -1270,13 +1312,16 @@ final class PlayerService: ObservableObject {
                 guard let self else { return }
                 self.seekInFlight = false
                 if self.queuedSeekTarget == nil {
-                    // 引擎报告 seek 完成；真正的歌词时间等观察器确认到位后自然接管。
-                    // 这里只把时钟重锚到目标，避免回调比音频到位更早时歌词被拉回旧位置。
+                    // 引擎报告 seek 完成；用引擎自己报告的位置重锚，而不是想当然地用目标值
+                    // （流媒体常按最近关键帧落点，目标与真实位置能差零点几秒）。
                     if let target = self.pendingLyricSeek {
-                        self.lyricClock.reanchor(to: target,
-                                                 rate: self.lyricClockRate)
-                        self.updateLyricsCursor(at: target)
+                        let landed = self.engine.currentTime().seconds
+                        let resolved = (landed.isFinite && abs(landed - target) <= 3) ? landed : target
+                        self.lyricClock.reanchor(to: resolved, rate: self.lyricClockRate)
+                        self.updateLyricsCursor(at: resolved)
+                        if abs(resolved - target) <= 1.0 { self.clearPendingLyricSeek() }
                     }
+                    self.scheduleLyricResync()
                     let completions = self.queuedSeekCompletions
                     self.queuedSeekCompletions = []
                     completions.forEach { $0() }
@@ -1634,6 +1679,8 @@ final class PlayerService: ObservableObject {
             pendingSeek = nil
         }
         // 换歌时清掉上一首的定位状态，并把歌词时钟归零（续播会重新锚到恢复位置）。
+        lyricResyncTask?.cancel()
+        lyricResyncTask = nil
         clearPendingLyricSeek()
         lyricClock.reanchor(to: progress, rate: 0)
         servedQuality = nil

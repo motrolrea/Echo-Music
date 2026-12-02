@@ -98,6 +98,9 @@ private struct QishuiSceneCard: View {
     let action: () -> Void
 
     @State private var covers: [String] = []
+    /// 当前展示的封面与 Ken Burns 缓慢推近状态。
+    @State private var coverIndex = 0
+    @State private var kenBurns = false
     private let cardWidth: CGFloat = 168
     private let cardHeight: CGFloat = 104
 
@@ -144,6 +147,23 @@ private struct QishuiSceneCard: View {
         .accessibilityLabel("\(mode.name)，随机播放")
         .task(id: mode.id) {
             covers = await QishuiSceneCoverStore.shared.covers(for: mode.id)
+            coverIndex = 0
+        }
+        // 轮播和 Ken Burns 都交给显式动画驱动：TimelineView 的刷新事务不保证
+        // 走动画插值，之前看起来“没效果”就是这个问题。
+        .task(id: covers) {
+            kenBurns = false
+            withAnimation(.easeInOut(duration: 6.4).repeatForever(autoreverses: true)) {
+                kenBurns = true
+            }
+            guard covers.count > 1 else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_200_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeInOut(duration: 0.9)) {
+                    coverIndex = (coverIndex + 1) % covers.count
+                }
+            }
         }
     }
 
@@ -153,25 +173,16 @@ private struct QishuiSceneCard: View {
             LinearGradient(colors: palette(for: mode.name),
                            startPoint: .topLeading, endPoint: .bottomTrailing)
         } else {
-            // TimelineView 只负责给当前这张卡一个时间刻度，不需要每张卡各自起 Timer。
-            TimelineView(.periodic(from: .now, by: 3.2)) { context in
-                let index = Int(context.date.timeIntervalSince1970 / 3.2) % max(covers.count, 1)
-                ZStack {
-                    ForEach(covers.indices, id: \.self) { offset in
-                        CachedAsyncImage(url: covers[offset].resizedImageURL(320)) {
-                            Color.black.opacity(0.3)
-                        }
-                        // 切换时旧封面轻微放大、虚化淡出，新封面从略大的取景
-                        // 缓缓回落到 1:1，比单纯淡入更有纵深感。只做图层变换，
-                        // 不额外解码或叠加模糊视图，多卡片同时轮播也不掉帧。
-                        .scaleEffect(offset == index ? 1 : 1.14)
-                        .blur(radius: offset == index ? 0 : 4)
-                        .opacity(offset == index ? 1 : 0)
-                    }
+            let index = min(coverIndex, covers.count - 1)
+            ZStack {
+                CachedAsyncImage(url: covers[index].resizedImageURL(320)) {
+                    Color.black.opacity(0.3)
                 }
-                .animation(.easeInOut(duration: 0.95), value: index)
-                .drawingGroup()
+                .id(covers[index])
+                .transition(.opacity.combined(with: .scale(scale: 1.08)))
+                .scaleEffect(kenBurns ? 1.07 : 1.0)
             }
+            .clipped()
         }
     }
 

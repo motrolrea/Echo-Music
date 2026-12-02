@@ -53,11 +53,37 @@ final class PlayerLayoutStore: ObservableObject {
             save()
         }
     }
+    /// 未唱到 / 已唱完的歌词字号。
+    @Published var lyricsInactiveLineFontSize: CGFloat {
+        didSet {
+            save()
+        }
+    }
 
     private struct LyricsLayout: Codable {
         var lyricsScale: CGFloat = 1
         var lyricsLineSpacing: CGFloat = 25
         var lyricsCurrentLineFontSize: CGFloat = 30
+        var lyricsInactiveLineFontSize: CGFloat = 20
+
+        init(lyricsScale: CGFloat = 1,
+             lyricsLineSpacing: CGFloat = 25,
+             lyricsCurrentLineFontSize: CGFloat = 30,
+             lyricsInactiveLineFontSize: CGFloat = 20) {
+            self.lyricsScale = lyricsScale
+            self.lyricsLineSpacing = lyricsLineSpacing
+            self.lyricsCurrentLineFontSize = lyricsCurrentLineFontSize
+            self.lyricsInactiveLineFontSize = lyricsInactiveLineFontSize
+        }
+
+        /// 旧版本只存了前三项，缺的键要按默认值补齐，不能解码失败。
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            lyricsScale = try container.decodeIfPresent(CGFloat.self, forKey: .lyricsScale) ?? 1
+            lyricsLineSpacing = try container.decodeIfPresent(CGFloat.self, forKey: .lyricsLineSpacing) ?? 25
+            lyricsCurrentLineFontSize = try container.decodeIfPresent(CGFloat.self, forKey: .lyricsCurrentLineFontSize) ?? 30
+            lyricsInactiveLineFontSize = try container.decodeIfPresent(CGFloat.self, forKey: .lyricsInactiveLineFontSize) ?? 20
+        }
     }
 
     private static let storageKey = "moumusic.playerLyricsLayout.v1"
@@ -77,6 +103,7 @@ final class PlayerLayoutStore: ObservableObject {
         lyricsScale = min(max(layout.lyricsScale, CGFloat(0.72)), CGFloat(1.28))
         lyricsLineSpacing = min(max(layout.lyricsLineSpacing, CGFloat(0)), CGFloat(48))
         lyricsCurrentLineFontSize = min(max(layout.lyricsCurrentLineFontSize, CGFloat(20)), CGFloat(48))
+        lyricsInactiveLineFontSize = min(max(layout.lyricsInactiveLineFontSize, CGFloat(12)), CGFloat(48))
         save()
         defaults.removeObject(forKey: Self.legacyStorageKey)
     }
@@ -90,13 +117,15 @@ final class PlayerLayoutStore: ObservableObject {
         lyricsScale = 1
         lyricsLineSpacing = 25
         lyricsCurrentLineFontSize = 30
+        lyricsInactiveLineFontSize = 20
     }
 
     private func save() {
         let snapshot = LyricsLayout(
             lyricsScale: lyricsScale,
             lyricsLineSpacing: lyricsLineSpacing,
-            lyricsCurrentLineFontSize: lyricsCurrentLineFontSize
+            lyricsCurrentLineFontSize: lyricsCurrentLineFontSize,
+            lyricsInactiveLineFontSize: lyricsInactiveLineFontSize
         )
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
         UserDefaults.standard.set(data, forKey: Self.storageKey)
@@ -111,13 +140,13 @@ struct PlayerLayoutEditorView: View {
         NavigationStack {
             Form {
                 Section {
-                    layoutSlider("歌词缩放", value: $store.lyricsScale, range: 0.72...1.28, isScale: true)
+                    layoutSlider("当前歌词大小", value: $store.lyricsCurrentLineFontSize, range: 20...48)
+                    layoutSlider("非当前歌词大小", value: $store.lyricsInactiveLineFontSize, range: 12...48)
                     layoutSlider("歌词行距", value: $store.lyricsLineSpacing, range: 0...48)
-                    layoutSlider("当前选中歌词大小", value: $store.lyricsCurrentLineFontSize, range: 20...48)
                 } header: {
                     Text("歌词布局")
                 } footer: {
-                    Text("所有播放器模式共用这些歌词设置。")
+                    Text("当前歌词是正在唱的那一句；非当前歌词是还没唱到和已经唱完的句子。所有播放器模式共用这些设置。")
                 }
 
                 Section {

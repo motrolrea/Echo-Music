@@ -12,8 +12,6 @@ final class CloudFavoriteStore: ObservableObject {
 
     private let storageKey = "moumusic.cloudFavorites.v1"
     private let refreshInterval: TimeInterval = 600
-    /// 每个平台最多读取的手机歌单数：账号里可能有几十个歌单，全量拉取会被平台限流。
-    private let maxPlaylistsPerPlatform = 6
     private var lastRefreshAt: Date?
     private var isRefreshing = false
 
@@ -51,13 +49,8 @@ final class CloudFavoriteStore: ObservableObject {
 
         var collected = Set<String>()
 
-        // 已经同步到本地的平台歌单。
-        for playlist in LocalPlaylistStore.shared.playlists where playlist.remoteSource != nil {
-            for track in playlist.tracks {
-                collected.insert(Self.key(for: track))
-            }
-        }
-
+        // 这里只收集「我喜欢的音乐」里的歌曲。此前把账号里每个歌单的曲目都
+        // 塞进索引，导致「我的」页面里普通歌单的歌曲也全部显示红心。
         await collectNetease(&collected)
         await collectQishui(&collected)
         await collectQQ(&collected)
@@ -72,75 +65,53 @@ final class CloudFavoriteStore: ObservableObject {
 
     // MARK: - Platforms
 
-    /// 网易云：「我喜欢的音乐」+ 自己创建/收藏的歌单。
+    /// 网易云：只取「我喜欢的音乐」。
     private func collectNetease(_ collected: inout Set<String>) async {
         for id in AccountStore.shared.likedTrackIDs {
             collected.insert("wy|\(id)")
         }
-        guard AccountStore.shared.profile != nil else { return }
-        for list in AccountStore.shared.createdPlaylists.prefix(maxPlaylistsPerPlatform) {
-            guard let response = try? await NeteaseAPI.playlistDetail(id: list.id) else { continue }
-            for track in response.playlist.tracks {
-                collected.insert(Self.key(for: track.withSource("wy")))
-            }
-        }
     }
 
-    /// 汽水音乐：「喜欢」和收藏的歌单。
+    /// 汽水音乐：只取账号里的「喜欢」歌单。
     private func collectQishui(_ collected: inout Set<String>) async {
         guard let credential = QishuiSessionStore.shared.credential,
-              let lists = try? await QishuiCatalogService.myPlaylists(credential: credential) else {
-            return
-        }
-        let picked = lists.sorted { $0.isLiked && !$1.isLiked }.prefix(maxPlaylistsPerPlatform)
-        for list in picked {
-            guard let page = try? await QishuiCatalogService.playlistDetail(
-                id: list.id, ownerId: list.ownerId, limit: 200, offset: 0,
-                credential: credential, playlistType: 1
-            ) else { continue }
-            for track in page.tracks {
-                collected.insert(Self.key(for: track))
-            }
+              let lists = try? await QishuiCatalogService.myPlaylists(credential: credential),
+              let liked = lists.first(where: { $0.isLiked }) ?? lists.first(where: { $0.name.contains("喜欢") })
+        else { return }
+        guard let page = try? await QishuiCatalogService.playlistDetail(
+            id: liked.id, ownerId: liked.ownerId, limit: 200, offset: 0,
+            credential: credential, playlistType: 1
+        ) else { return }
+        for track in page.tracks {
+            collected.insert(Self.key(for: track))
         }
     }
 
-    /// QQ 音乐：「我喜欢」和账号里的歌单。
+    /// QQ 音乐：只取账号里的「我喜欢」歌单。
     private func collectQQ(_ collected: inout Set<String>) async {
         guard QQMusicSessionStore.shared.isLoggedIn,
               let cookie = QQMusicSessionStore.shared.cookie,
-              let lists = try? await QQMusicAPI.shared.userPlaylists(cookie: cookie) else {
-            return
-        }
-        let picked = lists.sorted { $0.name.contains("喜欢") && !$1.name.contains("喜欢") }
-            .prefix(maxPlaylistsPerPlatform)
-        for list in picked {
-            guard let detail = try? await LXCatalogService.playlistDetail(source: .tx,
-                                                                          id: list.id) else { continue }
-            for track in detail.tracks {
-                collected.insert(Self.key(for: track))
-            }
+              let lists = try? await QQMusicAPI.shared.userPlaylists(cookie: cookie),
+              let liked = lists.first(where: { $0.name.contains("喜欢") })
+        else { return }
+        guard let detail = try? await LXCatalogService.playlistDetail(source: .tx, id: liked.id) else { return }
+        for track in detail.tracks {
+            collected.insert(Self.key(for: track))
         }
     }
 
-    /// 酷狗音乐：「我喜欢」和账号里的歌单。
+    /// 酷狗音乐：只取账号里的「我喜欢」歌单。
     private func collectKugou(_ collected: inout Set<String>) async {
         guard KugouSessionStore.shared.isLoggedIn,
               let cookie = await KugouSessionStore.shared.cookieWithDevice(),
-              let lists = try? await KugouAPI.shared.userPlaylists(cookie: cookie) else {
-            return
-        }
-        let picked = lists.sorted {
-            ($0.name.contains("喜欢") || $0.name.contains("收藏"))
-                && !($1.name.contains("喜欢") || $1.name.contains("收藏"))
-        }
-        .prefix(maxPlaylistsPerPlatform)
-        for list in picked {
-            guard let rows = try? await KugouAPI.shared.cloudPlaylistSongs(id: list.id,
-                                                                           cookie: cookie) else { continue }
-            for row in rows {
-                if let track = Self.kugouTrack(row) {
-                    collected.insert(Self.key(for: track))
-                }
+              let lists = try? await KugouAPI.shared.userPlaylists(cookie: cookie),
+              let liked = lists.first(where: { $0.name.contains("喜欢") })
+        else { return }
+        guard let rows = try? await KugouAPI.shared.cloudPlaylistSongs(id: liked.id,
+                                                                       cookie: cookie) else { return }
+        for row in rows {
+            if let track = Self.kugouTrack(row) {
+                collected.insert(Self.key(for: track))
             }
         }
     }

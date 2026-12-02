@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 enum AudioQuality: String, CaseIterable, Identifiable, Sendable {
     // allCases is used by the player and download pickers. Keep the order
@@ -448,6 +451,8 @@ final class SettingsManager: ObservableObject {
         static let lyricsDisplayStyle = "settings.lyricsDisplayStyle"
         static let verbatimLyrics = "settings.verbatimLyrics"
         static let lyricsOffset = "settings.lyricsOffset"
+        static let lyricsCurrentColor = "settings.lyricsCurrentColor"
+        static let lyricsInactiveColor = "settings.lyricsInactiveColor"
         static let volume = "settings.volume"
         static let fmMode = "settings.fmMode"
         static let unblock = "settings.enableUnblock"
@@ -552,6 +557,16 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(lyricsOffset, forKey: Keys.lyricsOffset) }
     }
 
+    /// 正在唱的那一句的颜色（十六进制，如 #FFFFFF）。
+    @Published var lyricsCurrentColorHex: String = "#FFFFFF" {
+        didSet { UserDefaults.standard.set(lyricsCurrentColorHex, forKey: Keys.lyricsCurrentColor) }
+    }
+
+    /// 未唱到 / 已唱完的歌词颜色。
+    @Published var lyricsInactiveColorHex: String = "#B8B8B8" {
+        didSet { UserDefaults.standard.set(lyricsInactiveColorHex, forKey: Keys.lyricsInactiveColor) }
+    }
+
     /// Resolve gray tracks from third-party sources (UnblockNeteaseMusic-style).
     @Published var enableUnblock: Bool {
         didSet { UserDefaults.standard.set(enableUnblock, forKey: Keys.unblock) }
@@ -652,6 +667,8 @@ final class SettingsManager: ObservableObject {
             .flatMap(LyricsDisplayStyle.init) ?? .amll
         verbatimLyrics = defaults.object(forKey: Keys.verbatimLyrics) as? Bool ?? true
         lyricsOffset = defaults.object(forKey: Keys.lyricsOffset) as? Double ?? 0
+        lyricsCurrentColorHex = defaults.string(forKey: Keys.lyricsCurrentColor) ?? "#FFFFFF"
+        lyricsInactiveColorHex = defaults.string(forKey: Keys.lyricsInactiveColor) ?? "#B8B8B8"
         enableUnblock = defaults.object(forKey: Keys.unblock) as? Bool ?? false
         autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         showDesktopLyrics = defaults.object(forKey: Keys.desktopLyrics) as? Bool ?? false
@@ -704,6 +721,8 @@ final class SettingsManager: ObservableObject {
             .flatMap(LyricsDisplayStyle.init) ?? .amll
         verbatimLyrics = defaults.object(forKey: Keys.verbatimLyrics) as? Bool ?? true
         lyricsOffset = defaults.object(forKey: Keys.lyricsOffset) as? Double ?? 0
+        lyricsCurrentColorHex = defaults.string(forKey: Keys.lyricsCurrentColor) ?? "#FFFFFF"
+        lyricsInactiveColorHex = defaults.string(forKey: Keys.lyricsInactiveColor) ?? "#B8B8B8"
         enableUnblock = defaults.object(forKey: Keys.unblock) as? Bool ?? false
         autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         showDesktopLyrics = defaults.object(forKey: Keys.desktopLyrics) as? Bool ?? false
@@ -727,5 +746,53 @@ final class SettingsManager: ObservableObject {
         bilibiliDanmakuEnabled = defaults.object(forKey: Keys.bilibiliDanmakuEnabled) as? Bool ?? true
         bilibiliRecommendationSource = defaults.string(forKey: Keys.bilibiliRecommendationSource)
             .flatMap(BilibiliRecommendationSource.init(rawValue:)) ?? .app
+    }
+}
+
+// MARK: - 歌词颜色
+
+extension SettingsManager {
+    var lyricsCurrentColor: Color {
+        Color(hexString: lyricsCurrentColorHex) ?? .white
+    }
+
+    var lyricsInactiveColor: Color {
+        Color(hexString: lyricsInactiveColorHex) ?? .white.opacity(0.45)
+    }
+}
+
+extension Color {
+    /// 解析 `#RRGGBB` / `#RRGGBBAA`。
+    init?(hexString: String) {
+        var text = hexString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasPrefix("#") { text.removeFirst() }
+        guard text.count == 6 || text.count == 8,
+              let value = UInt64(text, radix: 16) else { return nil }
+        let red, green, blue, alpha: Double
+        if text.count == 8 {
+            red = Double((value >> 24) & 0xFF) / 255
+            green = Double((value >> 16) & 0xFF) / 255
+            blue = Double((value >> 8) & 0xFF) / 255
+            alpha = Double(value & 0xFF) / 255
+        } else {
+            red = Double((value >> 16) & 0xFF) / 255
+            green = Double((value >> 8) & 0xFF) / 255
+            blue = Double(value & 0xFF) / 255
+            alpha = 1
+        }
+        self.init(.sRGB, red: red, green: green, blue: blue, opacity: alpha)
+    }
+
+    /// 转成 `#RRGGBB`，供设置持久化。
+    var hexString: String {
+        #if os(iOS)
+        let color = UIColor(self)
+        #else
+        let color = NSColor(self)
+        #endif
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        return String(format: "#%02X%02X%02X",
+                      Int(round(red * 255)), Int(round(green * 255)), Int(round(blue * 255)))
     }
 }
