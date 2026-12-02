@@ -583,9 +583,9 @@ final class PlayerService: ObservableObject {
         private var anchorPosition: TimeInterval = 0
         private var anchorUptime = ProcessInfo.processInfo.systemUptime
         private var rate: Double = 0
-        /// 两次重锚之间最多外推这么久。引擎在 seek / 缓冲 / 卡顿时采样会停摆，
-        /// 无上限外推会让歌词跑到人声前面，切歌和拖动进度条后尤其明显。
-        private let maxExtrapolation: TimeInterval = 0.5
+        /// 两次重锚之间最多外推这么久。只在引擎完全没有采样、状态也没有切换时
+        /// 兜底；上限设得足够大，避免正常的 UI 卡顿让歌词落后于人声。
+        private let maxExtrapolation: TimeInterval = 2.5
 
         mutating func reanchor(to position: TimeInterval, rate: Double,
                                at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
@@ -611,9 +611,25 @@ final class PlayerService: ObservableObject {
     private var pendingLyricSeekDeadline = Date.distantPast
 
     /// 歌词定位用的时间（视图侧逐帧外推，不需要等 0.1s 的进度回调）。
+    /// 减去输出链路延迟：AVPlayer 的 currentTime 是媒体时间，耳机/蓝牙真正
+    /// 出声要再晚几十到几百毫秒，不减掉的话逐字歌词会永远比人声早一点。
     var lyricDisplayTime: TimeInterval {
-        lyricClock.position(duration: duration)
+        let position = lyricClock.position(duration: duration)
+        guard audioOutputLatency > 0 else { return position }
+        return max(position - audioOutputLatency, 0)
     }
+
+    #if os(iOS)
+    private var audioOutputLatency: TimeInterval = 0
+
+    private func refreshAudioOutputLatency() {
+        let session = AVAudioSession.sharedInstance()
+        let latency = session.outputLatency + session.ioBufferDuration
+        audioOutputLatency = latency.isFinite ? min(max(latency, 0), 0.5) : 0
+    }
+    #else
+    private var audioOutputLatency: TimeInterval = 0
+    #endif
 
     private var lyricReferenceTime: TimeInterval { lyricDisplayTime }
 
@@ -777,6 +793,7 @@ final class PlayerService: ObservableObject {
             let mixOptions: AVAudioSession.CategoryOptions = UserDefaults.standard.bool(forKey: "moumusic.mixWithOthers") ? [.mixWithOthers] : []
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: mixOptions)
             try AVAudioSession.sharedInstance().setActive(true)
+            refreshAudioOutputLatency()
         } catch {
             print("Failed to activate audio session: \(error)")
         }
@@ -817,8 +834,9 @@ final class PlayerService: ObservableObject {
             object: AVAudioSession.sharedInstance(), queue: .main
         ) { [weak self] note in
             MainActor.assumeIsolated {
-                guard let self,
-                      SettingsManager.shared.autoPauseOnRouteChange,
+                guard let self else { return }
+                self.refreshAudioOutputLatency()
+                guard SettingsManager.shared.autoPauseOnRouteChange,
                       let reasonValue = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                       let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue),
                       reason == .oldDeviceUnavailable, self.isPlaying else { return }

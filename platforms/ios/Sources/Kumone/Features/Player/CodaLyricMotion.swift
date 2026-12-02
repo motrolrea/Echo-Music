@@ -139,7 +139,16 @@ final class CodaLyricGeometry: ObservableObject {
     }
     static func animation(to index: Int?) -> Animation {
         let spring = spring(to: index)
-        return spring.animation(duration: spring.duration)
+        // Coda 的关键点：滚动动画必须在下一句到来之前结束，时长跟着
+        // 「距离下一句还有多久」缩放，而不是固定用弹簧的自然时长（约 0.68s）。
+        // 固定时长会让快歌的歌词一直追着唱，看起来就是「不够丝滑」。
+        let player = PlayerService.shared
+        guard let index, let lines = player.lyrics?.lines, index + 1 < lines.count else {
+            return spring.animation(duration: 0.30)
+        }
+        let remaining = lines[index + 1].time - player.lyricDisplayTime
+        let duration = remaining.isFinite ? min(0.38, max(0.16, remaining)) : 0.30
+        return spring.animation(duration: duration)
     }
 }
 private struct CodaGeometryEnvironment: EnvironmentKey {

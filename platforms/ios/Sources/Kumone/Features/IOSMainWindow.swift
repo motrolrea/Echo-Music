@@ -14,7 +14,6 @@ public struct IOSMainWindow: View {
     @StateObject private var qishui = QishuiSessionStore.shared
     @StateObject private var toasts = ToastCenter.shared
     @StateObject private var startup = IOSStartupCoordinator.shared
-    @StateObject private var backupStore = AppDataBackupManager.shared
     @ObservedObject private var deviceReporter = DeviceReporter.shared
     @StateObject private var bottomCollapse = BottomBarCollapseStore.shared
     @StateObject private var workoutChrome = WorkoutChrome.shared
@@ -24,6 +23,8 @@ public struct IOSMainWindow: View {
     @ObservedObject private var dynamicWallpaper = DynamicWallpaperStore.shared
     /// 本机收藏的歌单：iPad 侧栏也要和手机歌单页一样能直接进入。
     @ObservedObject private var favorites = FavoritesStore.shared
+    /// 当前平台（非网易云）的账号歌单，侧栏随平台切换。
+    @State private var padPlatformPlaylists: [PadPlaylistItem] = []
     @Namespace private var nowPlayingTransition
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -85,7 +86,7 @@ public struct IOSMainWindow: View {
             })
             .task {
                 AppFontStore.shared
-                backupStore.startAutomaticBackup()
+                AppDataBackupManager.shared.startAutomaticBackup()
                 ListeningStatsStore.shared.attach(player)
                 HighRefreshController.shared.apply()
                 MetricKitDiagnostics.shared.start()
@@ -108,6 +109,9 @@ public struct IOSMainWindow: View {
             .onChange(of: selectedTab) { _ in
                 Haptics.tap()
                 CrashCatcher.mark("选中 tab \(String(describing: selectedTab))")
+            }
+            .task(id: padPlaylistKey) {
+                await loadPadPlatformPlaylists()
             }
             .onChange(of: bilibiliActive) { active in
                 guard active, settings.bilibiliMode != .disabled else { return }
@@ -409,7 +413,7 @@ public struct IOSMainWindow: View {
                             ForEach(sidebarPlaylists) { playlist in
                                 padSidebarLink(title: playlist.name, icon: "music.note",
                                                active: false) {
-                                    openPlaylist(playlist.id)
+                                    openPadPlaylist(playlist)
                                 }
                             }
                         }
@@ -461,8 +465,77 @@ public struct IOSMainWindow: View {
     }
 
     /// 歌单栏里最多展示的已同步歌单数，再多就去「所有歌单」看。
-    private var sidebarPlaylists: [PlaylistSummary] {
-        Array((account.createdPlaylists + account.subscribedPlaylists).prefix(5))
+    private var sidebarPlaylists: [PadPlaylistItem] {
+        if padHomePlatform == .wy {
+            return (account.createdPlaylists + account.subscribedPlaylists).prefix(5).map {
+                PadPlaylistItem(id: "wy-\($0.id)", name: $0.name, destination: .playlist($0.id))
+            }
+        }
+        return padPlatformPlaylists
+    }
+
+    /// 切换平台时侧栏歌单也要跟着换，不能一直显示网易云的列表。
+    private var padPlaylistKey: String {
+        switch padHomePlatform {
+        case .wy: return "wy-\(account.createdPlaylists.count)-\(account.subscribedPlaylists.count)"
+        case .tx: return "tx-\(qqMusic.isLoggedIn)-\(qqMusic.avatarURL ?? "")"
+        case .kg: return "kg-\(kugou.isLoggedIn)"
+        case .sd: return "sd-\(qishui.isLoggedIn)"
+        default: return "none"
+        }
+    }
+
+    private func loadPadPlatformPlaylists() async {
+        switch padHomePlatform {
+        case .tx:
+            guard qqMusic.isLoggedIn, let cookie = qqMusic.cookie,
+                  let lists = try? await QQMusicAPI.shared.userPlaylists(cookie: cookie) else {
+                padPlatformPlaylists = []
+                return
+            }
+            padPlatformPlaylists = lists.prefix(5).map {
+                PadPlaylistItem(id: "tx-\($0.id)", name: $0.name,
+                                destination: .lxPlaylist(source: .tx, id: $0.id))
+            }
+        case .kg:
+            guard kugou.isLoggedIn,
+                  let cookie = await kugou.cookieWithDevice(),
+                  let lists = try? await KugouAPI.shared.userPlaylists(cookie: cookie) else {
+                padPlatformPlaylists = []
+                return
+            }
+            padPlatformPlaylists = lists.prefix(5).map {
+                PadPlaylistItem(id: "kg-\($0.id)", name: $0.name,
+                                destination: .lxPlaylist(source: .kg, id: $0.id))
+            }
+        case .sd:
+            guard qishui.isLoggedIn, let credential = qishui.credential,
+                  let lists = try? await QishuiCatalogService.myPlaylists(credential: credential) else {
+                padPlatformPlaylists = []
+                return
+            }
+            padPlatformPlaylists = lists.prefix(5).map {
+                PadPlaylistItem(id: "sd-\($0.id)", name: $0.name,
+                                destination: .lxPlaylist(source: .sd, id: $0.id))
+            }
+        default:
+            padPlatformPlaylists = []
+        }
+    }
+
+    private func openPadPlaylist(_ item: PadPlaylistItem) {
+        padShelfActive = false
+        selectedTab = .playlists
+        playlistsPath = NavigationPath()
+        DispatchQueue.main.async {
+            playlistsPath.append(item.destination)
+        }
+    }
+
+    private struct PadPlaylistItem: Identifiable {
+        let id: String
+        let name: String
+        let destination: Destination
     }
 
     /// 本机收藏的歌单，与手机歌单页的「收藏的歌单」是同一份数据。
@@ -1416,12 +1489,19 @@ struct IOSMiniPlayerBar: View {
             .onEnded { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
-                // 横向滑动切歌（可在播放设置中关闭），纵向滑动展开播放页。
-                if swipeTracksEnabled,
-                   !player.isFMMode,
-                   abs(dx) > abs(dy) * 1.4,
-                   abs(dx) > 56 || abs(value.predictedEndTranslation.width) > 150 {
-                    commitSwipe(direction: dx < 0 ? 1 : -1)
+                let horizontal = abs(dx) > abs(dy) * 1.15
+                // 横向滑动只用来切歌，绝不触发展开；之前斜着滑一点会被判成上滑，
+                // 于是出现了“滑一下就展开去下一首”的怪异行为。
+                if horizontal {
+                    if swipeTracksEnabled,
+                       !player.isFMMode,
+                       abs(dx) > 52 || abs(value.predictedEndTranslation.width) > 140 {
+                        commitSwipe(direction: dx < 0 ? 1 : -1)
+                        return
+                    }
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                        dragOffset = 0
+                    }
                     return
                 }
                 if dragOffset != 0 {

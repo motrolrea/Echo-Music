@@ -961,7 +961,7 @@ struct NowPlayingView: View {
                                             weight: index == active ? .semibold : .regular,
                                             color: index == active ? activeColor : inactiveColor,
                                             alignment: .left,
-                                            playing: index == active && player.isPlaying && settings.verbatimLyrics
+                                            playing: index == active && player.isPlaying && !player.isBuffering && settings.verbatimLyrics
                                         )
                                     } else {
                                         Text(lines[index])
@@ -993,7 +993,7 @@ struct NowPlayingView: View {
                     ], startPoint: .top, endPoint: .bottom)
                 }
                 .onChange(of: active) { index in
-                    withAnimation(.timingCurve(0.22, 0.8, 0.3, 1, duration: 0.62)) {
+                    withAnimation(.timingCurve(0.22, 0.8, 0.3, 1, duration: 0.34)) {
                         scroll.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.42))
                     }
                 }
@@ -1154,7 +1154,7 @@ struct NowPlayingView: View {
                             words: settings.verbatimLyrics && line.hasVerbatimTimings ? (line.words ?? []) : [],
                             size: bigSize * scale,
                             weight: .semibold, color: lineColor, alignment: .center,
-                            playing: offset == 0 && player.isPlaying && settings.verbatimLyrics)
+                            playing: offset == 0 && player.isPlaying && !player.isBuffering && settings.verbatimLyrics)
                     } else {
                         Text(text).font(.system(size: bigSize * scale))
                             .foregroundStyle(lineColor)
@@ -2080,7 +2080,7 @@ struct LyricMainText: View {
             words: verbatim && line.hasVerbatimTimings ? (line.words ?? []) : [],
             size: size, weight: .bold,
             color: displayColor,
-            playing: isActive && verbatim && player.isPlaying)
+            playing: isActive && verbatim && player.isPlaying && !player.isBuffering)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityLabel(line.text.isEmpty ? "♪" : line.text)
@@ -3145,8 +3145,20 @@ private struct CompactQueueContent: View {
                         if let current = player.currentTrack {
                             CompactQueueRow(track: current, isCurrent: true)
                                 .id("queue-current")
+                                .padding(.vertical, 3)
+                                // 直接画在行内容上：listRowBackground 在 List 里
+                                // 不一定跟随状态刷新，之前点了“定位当前”看不到高亮。
+                                .background {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(Theme.accent.opacity(locatesCurrent ? 0.20 : 0))
+                                        .overlay {
+                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                .strokeBorder(Theme.accent.opacity(locatesCurrent ? 0.70 : 0),
+                                                              lineWidth: 1.2)
+                                        }
+                                        .padding(.horizontal, 6)
+                                }
                                 .modifier(QueueRowChrome())
-                                .listRowBackground(currentRowBackground)
                         }
                         ForEach(Array(player.upcomingTracks.enumerated()), id: \.element.playbackKey) { _, track in
                             CompactQueueRow(track: track)
@@ -3195,17 +3207,6 @@ private struct CompactQueueContent: View {
             }
         }
         .padding(.top, 6)
-    }
-
-    /// 当前行的高亮底：默认透明，定位后亮一下再淡出。
-    private var currentRowBackground: some View {
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(Theme.accent.opacity(locatesCurrent ? 0.20 : 0))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Theme.accent.opacity(locatesCurrent ? 0.65 : 0), lineWidth: 1)
-            }
-            .padding(.vertical, 2)
     }
 
     private func flashCurrentRow() {

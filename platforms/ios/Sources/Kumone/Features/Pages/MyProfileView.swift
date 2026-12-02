@@ -29,6 +29,7 @@ struct MyProfileView: View {
     @ObservedObject private var deviceReporter = DeviceReporter.shared
     @State private var showDeviceCode = false
     @State private var showCustomize = false
+    @State private var previewImage: PreviewImage?
     @State private var showAggregate = false
     @AppStorage("echo.profile.aggregateOnHome") private var aggregateOnHome = false
     @AppStorage("moumusic.home.bilibiliActive") private var bilibiliActive = false
@@ -63,7 +64,10 @@ struct MyProfileView: View {
                         if aggregateOnHome {
                             aggregateSections
                         } else {
+                            // 切换平台后强制重建整段主页，避免 SwiftUI 复用上一平台
+                            // 的歌单/头像状态，出现「已经是新平台但还显示旧歌单」。
                             platformHome
+                                .id("\(activeProfilePlatform.rawValue)-\(bilibiliActive)")
                         }
                         PlayerClearanceSpacer()
                     }
@@ -78,6 +82,9 @@ struct MyProfileView: View {
         .task {
             _ = await moumusicServer.start()
             await DeviceReporter.shared.reportHeartbeat()
+        }
+        .fullScreenCover(item: $previewImage) { image in
+            ImagePreviewViewer(image: image)
         }
         .navigationTitle("我的")
         .navigationBarTitleDisplayMode(.inline)
@@ -712,58 +719,55 @@ struct MyProfileView: View {
 
     private var neteaseProfile: some View {
         VStack(alignment: .leading, spacing: 14) {
-            MouGlassCard(cornerRadius: 24, padding: 14) {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 12) {
-                        CachedAsyncImage(url: account.profile?.avatarUrl?.resizedImageURL(192)) {
-                            Image(systemName: "person.crop.circle.fill")
-                                .resizable().scaledToFit().foregroundStyle(.secondary)
-                        }
-                        .frame(width: 64, height: 64)
-                        .clipShape(Circle())
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                Text(account.profile?.nickname ?? "未登录网易云")
-                                    .font(.headline)
-                                    .lineLimit(1)
-                                if let level = account.profile?.level, level > 0 {
-                                    Text("Lv.\(level)")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundStyle(Theme.accent)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Theme.accent.opacity(0.14), in: Capsule())
-                                }
-                            }
-                            HStack(spacing: 6) {
-                                if account.profile?.hasActiveVIP == true {
-                                    PlatformMembershipBadge(title: account.vipLabel ?? "黑胶 VIP")
-                                } else {
-                                    Text(account.isLoggedIn ? (account.vipLabel ?? "非会员") : "登录后同步歌单和收藏")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            if let uid = account.profile?.userId {
-                                Text("uid \(uid)")
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
-                            }
-                        }
-                        Spacer(minLength: 8)
-                        NavigationLink(value: Destination.accountSync) {
-                            Image(systemName: account.isLoggedIn ? "checkmark.circle.fill" : "person.badge.plus")
-                                .font(.title3)
-                                .foregroundStyle(account.isLoggedIn ? .green : Theme.accent)
-                        }
-                        .accessibilityLabel(account.isLoggedIn ? "查看账号同步" : "登录网易云")
+            MouGlassCard(cornerRadius: 26, padding: 18) {
+                VStack(spacing: 10) {
+                    CachedAsyncImage(url: account.profile?.avatarUrl?.resizedImageURL(384)) {
+                        Image(systemName: "person.crop.circle.fill")
+                            .resizable().scaledToFit().foregroundStyle(.secondary)
                     }
+                    .frame(width: 92, height: 92)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(.white.opacity(0.24), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
+                    .contentShape(Circle())
+                    .onTapGesture { previewAvatar() }
+
+                    HStack(spacing: 6) {
+                        Text(account.profile?.nickname ?? "未登录网易云")
+                            .font(.title3.weight(.bold))
+                            .lineLimit(1)
+                        if let level = account.profile?.level, level > 0 {
+                            Text("Lv.\(level)")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(Theme.accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Theme.accent.opacity(0.14), in: Capsule())
+                        }
+                    }
+
+                    if account.profile?.hasActiveVIP == true {
+                        PlatformMembershipBadge(title: account.vipLabel ?? "黑胶 VIP")
+                    } else {
+                        Text(account.isLoggedIn ? (account.vipLabel ?? "非会员") : "登录后同步歌单和收藏")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
                     if let signature = account.profile?.signature, !signature.isEmpty {
                         Text(signature)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
                             .lineLimit(3)
                     }
+
+                    if let uid = account.profile?.userId {
+                        Text("网易云音乐 · uid \(uid)")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+
                     profileStatRow(platformStats(
                         level: account.profile?.level ?? 0,
                         playlists: account.userPlaylists.count,
@@ -772,7 +776,19 @@ struct MyProfileView: View {
                         follows: account.profile?.follows ?? 0,
                         fans: account.profile?.followeds ?? 0
                     ))
+
+                    NavigationLink(value: Destination.accountSync) {
+                        Label(account.isLoggedIn ? "账号与同步" : "登录网易云",
+                              systemImage: account.isLoggedIn ? "checkmark.circle.fill" : "person.badge.plus")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 7)
+                            .background(.primary.opacity(0.06), in: Capsule())
+                    }
+                    .buttonStyle(.pressable)
                 }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
             }
             if account.isLoggedIn {
                 let favorites = account.userPlaylists.filter(\.isLikedSongsList)
@@ -801,44 +817,49 @@ struct MyProfileView: View {
         stats: [ProfileStat] = [],
         login: @escaping () -> Void
     ) -> some View {
-        MouGlassCard(cornerRadius: 24, padding: 14) {
-            VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
+        MouGlassCard(cornerRadius: 26, padding: 18) {
+            VStack(spacing: 10) {
                 Group {
                     if loggedIn, let avatar {
-                        CachedAsyncImage(url: avatar.resizedImageURL(176)) {
+                        CachedAsyncImage(url: avatar.resizedImageURL(384)) {
                             BrandIconView(name: brand)
                         }
                     } else {
                         BrandIconView(name: brand)
                     }
                 }
-                .frame(width: 44, height: 44)
+                .frame(width: 76, height: 76)
                 .clipShape(Circle())
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(loggedIn ? (name ?? title) : "未登录\(title)")
-                            .font(.headline)
-                            .lineLimit(1)
-                        if loggedIn, vip { PlatformMembershipBadge(title: "豪华绿钻") }
-                    }
-                    Text(loggedIn ? (vip ? "会员" : "非会员") : "登录后同步这个平台的歌单")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                .overlay(Circle().strokeBorder(.white.opacity(0.22), lineWidth: 1))
+                .contentShape(Circle())
+                .onTapGesture { previewAvatar(urlString: avatar, title: name ?? title) }
+
+                HStack(spacing: 6) {
+                    Text(loggedIn ? (name ?? title) : "未登录\(title)")
+                        .font(.title3.weight(.bold))
+                        .lineLimit(1)
+                    if loggedIn, vip { PlatformMembershipBadge(title: "豪华绿钻") }
                 }
-                Spacer(minLength: 8)
+                Text(loggedIn ? (vip ? "会员" : "非会员") : "登录后同步这个平台的歌单")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                if loggedIn, !stats.isEmpty {
+                    profileStatRow(stats)
+                }
+
                 Button(action: login) {
-                    Image(systemName: loggedIn ? "arrow.clockwise" : "person.badge.plus")
-                        .font(.title3)
-                        .foregroundStyle(loggedIn ? .green : Theme.accent)
+                    Label(loggedIn ? "重新登录\(title)" : "登录\(title)",
+                          systemImage: loggedIn ? "arrow.clockwise" : "person.badge.plus")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 7)
+                        .background(.primary.opacity(0.06), in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .accessibilityLabel(loggedIn ? "重新登录\(title)" : "登录\(title)")
             }
-            if loggedIn, !stats.isEmpty {
-                profileStatRow(stats)
-            }
-            }
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -1133,6 +1154,16 @@ struct MyProfileView: View {
         if follows > 0 { items.append(.init(title: "关注", value: "\(follows)")) }
         if fans > 0 { items.append(.init(title: "粉丝", value: "\(fans)")) }
         return items
+    }
+
+    private func previewAvatar() {
+        guard let url = account.profile?.avatarUrl?.resizedImageURL(1024) else { return }
+        previewImage = PreviewImage(url: url, title: account.profile?.nickname)
+    }
+
+    private func previewAvatar(urlString: String?, title: String?) {
+        guard let urlString, let url = urlString.resizedImageURL(1024) else { return }
+        previewImage = PreviewImage(url: url, title: title)
     }
 
     private func profileStatRow(_ items: [ProfileStat]) -> some View {

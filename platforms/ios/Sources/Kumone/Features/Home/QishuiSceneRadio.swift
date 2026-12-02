@@ -151,36 +151,49 @@ private struct QishuiSceneCard: View {
         }
         // 轮播和 Ken Burns 都交给显式动画驱动：TimelineView 的刷新事务不保证
         // 走动画插值，之前看起来“没效果”就是这个问题。
-        .task(id: covers) {
+        .task(id: imageURLs) {
             kenBurns = false
-            withAnimation(.easeInOut(duration: 6.4).repeatForever(autoreverses: true)) {
+            // 先让 false 真正渲染一帧，再启动循环动画；否则封面加载完成、
+            // task 重启时 bool 从 true 写成 true，动画不会重新开始。
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 5.2).repeatForever(autoreverses: true)) {
                 kenBurns = true
             }
-            guard covers.count > 1 else { return }
+            guard imageURLs.count > 1 else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 3_200_000_000)
                 guard !Task.isCancelled else { return }
                 withAnimation(.easeInOut(duration: 0.9)) {
-                    coverIndex = (coverIndex + 1) % covers.count
+                    coverIndex = (coverIndex + 1) % imageURLs.count
                 }
             }
         }
     }
 
+    /// 优先用场景前几首歌的封面；拿不到歌单时至少用场景自带的封面。
+    private var imageURLs: [String] {
+        if !covers.isEmpty { return covers }
+        if let cover = mode.coverURL, !cover.isEmpty { return [cover] }
+        return []
+    }
+
     @ViewBuilder
     private var background: some View {
-        if covers.isEmpty {
+        if imageURLs.isEmpty {
             LinearGradient(colors: palette(for: mode.name),
                            startPoint: .topLeading, endPoint: .bottomTrailing)
+                .scaleEffect(kenBurns ? 1.16 : 1.0)
         } else {
-            let index = min(coverIndex, covers.count - 1)
+            let index = min(coverIndex, imageURLs.count - 1)
             ZStack {
-                CachedAsyncImage(url: covers[index].resizedImageURL(320)) {
+                CachedAsyncImage(url: imageURLs[index].resizedImageURL(320)) {
                     Color.black.opacity(0.3)
                 }
-                .id(covers[index])
-                .transition(.opacity.combined(with: .scale(scale: 1.08)))
-                .scaleEffect(kenBurns ? 1.07 : 1.0)
+                .id(imageURLs[index])
+                .transition(.opacity.combined(with: .scale(scale: 1.14)))
+                .scaleEffect(kenBurns ? 1.18 : 1.0)
+                .offset(x: kenBurns ? 9 : -9, y: kenBurns ? 5 : -5)
             }
             .clipped()
         }

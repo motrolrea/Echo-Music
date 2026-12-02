@@ -67,7 +67,12 @@ final class AppDataBackupManager: ObservableObject {
     private var backupTask: Task<Void, Never>?
     private var defaultsObserver: NSObjectProtocol?
     private var isWritingBackup = false
-    private var suppressNextDefaultsNotification = false
+    /// 自动备份自己写入 `lastBackupDate` 时也会触发 UserDefaults 变更通知。
+    /// 之前用一个只会被消费一次的布尔标记去忽略它，如果同一轮里来了多个通知，
+    /// 标记会被提前吃掉，于是又排一次备份 → 再写 → 再通知，形成每 0.85 秒
+    /// 一次的备份循环，设置页因此持续重绘并最终闪退。改成时间窗后，
+    /// 自己写入产生的通知全部落在窗口内，循环被彻底打断。
+    private var ignoreDefaultsChangesUntil: Date = .distantPast
 
     private init() {
         automaticICloudBackup = UserDefaults.standard.object(forKey: Self.automaticKey) as? Bool ?? true
@@ -79,10 +84,7 @@ final class AppDataBackupManager: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             guard let self else { return }
-            if self.suppressNextDefaultsNotification {
-                self.suppressNextDefaultsNotification = false
-                return
-            }
+            guard Date() >= self.ignoreDefaultsChangesUntil else { return }
             guard !self.isWritingBackup else { return }
             self.scheduleAutomaticBackup()
         }
@@ -191,7 +193,7 @@ final class AppDataBackupManager: ObservableObject {
             NSUbiquitousKeyValueStore.default.synchronize()
             let now = Date()
             lastBackupDate = now
-            suppressNextDefaultsNotification = true
+            ignoreDefaultsChangesUntil = now.addingTimeInterval(2)
             UserDefaults.standard.set(now, forKey: Self.lastBackupKey)
             isWritingBackup = false
             statusMessage = "已自动备份到 iCloud"

@@ -8,7 +8,6 @@ import PhotosUI
 struct SettingsView: View {
     @EnvironmentObject private var settings: SettingsManager
 #if os(iOS)
-    @EnvironmentObject private var player: PlayerService
     @StateObject private var lxStore = LXSourceStore.shared
     @ObservedObject private var backgroundStore = BackgroundImageStore.shared
     @ObservedObject private var dynamicWallpaper = DynamicWallpaperStore.shared
@@ -83,7 +82,6 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        let _ = markSettings("body 开始")
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
 #if os(iOS)
@@ -725,9 +723,6 @@ struct SettingsView: View {
 #if os(macOS)
         .frame(width: 440, height: 520)
 #endif
-        .onAppear {
-            markSettings("onAppear")
-        }
         .task {
             DiagnosticLogStore.shared.append(
                 level: .info, category: "设置",
@@ -735,7 +730,6 @@ struct SettingsView: View {
                 detail: "动态封面：\(settings.lockScreenImmersiveArtwork ? "开" : "关")，自动播放：\(settings.lockScreenAnimatedArtworkAutoPlay ? "开" : "关")"
             )
             updateCacheSize()
-            backupStore.startAutomaticBackup()
         }
         .fileExporter(
             isPresented: $isExportingBackup,
@@ -820,7 +814,6 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showDownloads) {
             DownloadsView()
-                .environmentObject(player)
         }
         .sheet(isPresented: $showPlayerLayoutEditor) {
             PlayerLayoutEditorView()
@@ -929,19 +922,11 @@ struct SettingsView: View {
         }
     }
 
-    /// 把设置页的构建进度写进崩溃现场文件，崩溃后能定位到具体分组。
-    private func markSettings(_ text: String) {
-        #if os(iOS)
-        CrashCatcher.mark(text)
-        #endif
-    }
-
     @ViewBuilder
     private func settingsGroup<Content: View>(
         _ title: String,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        let _ = markSettings("分组 \(title)")
         let isExpanded = expandedSettings.contains(title) || !settingsQuery.isEmpty
         if isSettingsGroupVisible(title) {
             VStack(alignment: .leading, spacing: 0) {

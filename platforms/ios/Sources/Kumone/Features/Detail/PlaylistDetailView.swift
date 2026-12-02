@@ -76,6 +76,7 @@ struct PlaylistDetailView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var showFullDescription = false
     @State private var isUpdatingSubscription = false
+    @State private var previewImage: PreviewImage?
 
     init(playlistID: Int, isLikedList: Bool = false) {
         self.playlistID = playlistID
@@ -146,6 +147,11 @@ struct PlaylistDetailView: View {
         .task(id: playlistID) {
             await model.load()
         }
+        #if os(iOS)
+        .fullScreenCover(item: $previewImage) { image in
+            ImagePreviewViewer(image: image)
+        }
+        #endif
     }
 
     // MARK: - Compact (Mobile) Header
@@ -156,7 +162,11 @@ struct PlaylistDetailView: View {
                 CachedAsyncImage(url: detail.coverImgUrl?.resizedImageURL(384))
                     .frame(width: 120, height: 120)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous)
+                        .strokeBorder(.white.opacity(0.16), lineWidth: 1))
                     .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
+                    .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous))
+                    .onTapGesture { openCover(detail) }
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text(isLikedList ? String(localized: "我喜欢的音乐") : detail.name)
@@ -264,16 +274,40 @@ struct PlaylistDetailView: View {
                 }
             }
         }
+        .padding(16)
+        .background { playlistHeroBackground(detail, cornerRadius: 24) }
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
-    // MARK: - Regular (Desktop / iPad) Header
+    /// 歌单页头部铺一层封面模糊底，接近官方那种「封面主导」的观感。
+    private func playlistHeroBackground(_ detail: PlaylistDetail, cornerRadius: CGFloat) -> some View {
+        ZStack {
+            CachedAsyncImage(url: detail.coverImgUrl?.resizedImageURL(320)) {
+                Color.clear
+            }
+            .scaledToFill()
+            .blur(radius: 34, opaque: false)
+            .opacity(0.42)
+            Rectangle().fill(.ultraThinMaterial).opacity(0.5)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+
+    private func openCover(_ detail: PlaylistDetail) {
+        guard let url = detail.coverImgUrl?.resizedImageURL(1024) else { return }
+        previewImage = PreviewImage(url: url, title: detail.name)
+    }
 
     private func regularHeader(_ detail: PlaylistDetail) -> some View {
         HStack(alignment: .bottom, spacing: 24) {
             CachedAsyncImage(url: detail.coverImgUrl?.resizedImageURL(512))
                 .frame(width: 200, height: 200)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous)
+                    .strokeBorder(.white.opacity(0.16), lineWidth: 1))
                 .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
+                .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
+                .onTapGesture { openCover(detail) }
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(isLikedList ? String(localized: "我喜欢的音乐") : String(localized: "歌单"))
@@ -327,7 +361,9 @@ struct PlaylistDetailView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(height: 210)
+        .padding(24)
+        .background { playlistHeroBackground(detail, cornerRadius: 28) }
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
     }
 
     private func actionRow(_ detail: PlaylistDetail) -> some View {

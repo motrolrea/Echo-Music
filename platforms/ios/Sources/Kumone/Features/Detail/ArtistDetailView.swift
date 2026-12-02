@@ -12,6 +12,7 @@ struct ArtistDetailView: View {
     @State private var isUpdatingFollow = false
     @State private var isLoading = true
     @State private var errorMessage: String?
+    @State private var previewImage: PreviewImage?
 
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var account: AccountStore
@@ -127,6 +128,11 @@ struct ArtistDetailView: View {
         .task(id: artistID) {
             await load()
         }
+        #if os(iOS)
+        .fullScreenCover(item: $previewImage) { image in
+            ImagePreviewViewer(image: image)
+        }
+        #endif
     }
 
     private func load() async {
@@ -163,7 +169,10 @@ struct ArtistDetailView: View {
                 CachedAsyncImage(url: artist.picUrl?.resizedImageURL(384))
                     .frame(width: 100, height: 100)
                     .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(.white.opacity(0.22), lineWidth: 1))
                     .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
+                    .contentShape(Circle())
+                    .onTapGesture { openAvatar(artist) }
 
                 VStack(alignment: .leading, spacing: 5) {
                     Text(artist.name)
@@ -211,6 +220,28 @@ struct ArtistDetailView: View {
                 }
             }
         }
+        .padding(16)
+        .background { artistHeroBackground(artist, cornerRadius: 24) }
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+    }
+
+    /// 官方歌手页那种「封面铺底 + 毛玻璃压暗」的头部。
+    private func artistHeroBackground(_ artist: ArtistSummary, cornerRadius: CGFloat) -> some View {
+        ZStack {
+            CachedAsyncImage(url: artist.picUrl?.resizedImageURL(320)) {
+                Color.clear
+            }
+            .scaledToFill()
+            .blur(radius: 30, opaque: false)
+            .opacity(0.5)
+            Rectangle().fill(.ultraThinMaterial).opacity(0.55)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    }
+
+    private func openAvatar(_ artist: ArtistSummary) {
+        guard let url = artist.picUrl?.resizedImageURL(1024) else { return }
+        previewImage = PreviewImage(url: url, title: artist.name)
     }
 
     // MARK: - Regular Header
@@ -220,7 +251,10 @@ struct ArtistDetailView: View {
             CachedAsyncImage(url: artist.picUrl?.resizedImageURL(512))
                 .frame(width: 180, height: 180)
                 .clipShape(Circle())
+                .overlay(Circle().strokeBorder(.white.opacity(0.22), lineWidth: 1))
                 .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
+                .contentShape(Circle())
+                .onTapGesture { openAvatar(artist) }
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("歌手")
@@ -268,6 +302,9 @@ struct ArtistDetailView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(24)
+        .background { artistHeroBackground(artist, cornerRadius: 28) }
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
     }
 
     private func albumCard(_ album: AlbumSummary) -> some View {
