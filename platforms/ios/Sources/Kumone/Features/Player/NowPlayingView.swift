@@ -6,6 +6,23 @@ import UIKit
 
 /// Immersive full-window now-playing page: artwork-tinted gradient backdrop,
 /// large artwork on the left, big synced lyrics on the right.
+private struct ShelfLyricsEdgeBlur: ViewModifier {
+    let viewportHeight: CGFloat
+    @State private var frame: CGRect = .zero
+
+    func body(content: Content) -> some View {
+        let edge = min(frame.midY, viewportHeight - frame.midY)
+        content
+            .blur(radius: min(1, max(0, 1 - edge / 72)) * 3)
+            .background(GeometryReader { proxy in
+                let current = proxy.frame(in: .named("shelfSideLyrics"))
+                Color.clear
+                    .onAppear { frame = current }
+                    .onChange(of: current) { frame = $0 }
+            })
+    }
+}
+
 struct NowPlayingView: View {
     /// iPad 双栏布局把播放页嵌进右栏常驻显示：只铺底色和唱片架，
     /// 不再占满窗口、不再显示关闭按钮。
@@ -883,11 +900,7 @@ struct NowPlayingView: View {
                                     .lineLimit(2)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
-                                    .visualEffect { content, row in
-                                        let frame = row.frame(in: .named("shelfSideLyrics"))
-                                        let edge = min(frame.midY, geo.size.height - frame.midY)
-                                        return content.blur(radius: min(1, max(0, 1 - edge / 72)) * 3)
-                                    }
+                                    .modifier(ShelfLyricsEdgeBlur(viewportHeight: geo.size.height))
                                     .id(index)
                             }
                         }

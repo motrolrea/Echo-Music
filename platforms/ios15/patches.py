@@ -291,7 +291,7 @@ patch("Features/EchoTopBar.swift", [
 ruby_path = os.path.join(IOS, "Sources", "Kumone", "DesignSystem", "RubyText.swift")
 ruby = read(ruby_path)
 start = ruby.index("private struct RubyTextLayout: Layout {")
-end = ruby.index("private extension Font.Weight {")
+end = ruby.index("extension Font.Weight {")
 ruby = ruby[:start] + '''private struct RubyTextLayout<Content: View>: View {
     private let box: AttributedBox
     private let content: Content

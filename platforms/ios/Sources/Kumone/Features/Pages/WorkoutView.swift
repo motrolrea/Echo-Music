@@ -557,7 +557,7 @@ private struct WorkoutTileMap: UIViewRepresentable {
             sending = true
             webView.callAsyncJavaScript("window.updateRoute(JSON.parse(json));",
                                        arguments: ["json": json], in: nil,
-                                       contentWorld: .page) { [weak self, weak webView] result in
+                                       in: .page) { [weak self, weak webView] result in
                 DispatchQueue.main.async {
                     guard let self = self, let webView = webView else { return }
                     self.sending = false

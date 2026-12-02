@@ -97,7 +97,7 @@ final class CodaLyricGeometry: ObservableObject {
     fileprivate weak var offsetProbe: CodaOffsetProbe.Probe?
     #endif
     fileprivate var active: Int?
-    func follow(_ index: Int) {
+    @MainActor func follow(_ index: Int) {
         guard active != index else { return }; active = index
         guard let target = frames[index], height > 0 else { movement = nil; return }
         let destination = (height - target.height) * 0.36 - target.minY
@@ -117,7 +117,7 @@ final class CodaLyricGeometry: ObservableObject {
             }
     }
 }
-enum CodaLyricsLayout {
+@MainActor enum CodaLyricsLayout {
     static var spacing: CGFloat {
         #if os(iOS)
         return PlayerLayoutStore.shared.lyricsLineSpacing * PlayerLayoutStore.shared.lyricsCurrentLineFontSize / 36 * PlayerLayoutStore.shared.lyricsScale
@@ -126,7 +126,7 @@ enum CodaLyricsLayout {
         #endif
     }
 }
-enum CodaLyricsTiming {
+@MainActor enum CodaLyricsTiming {
     static func spring(to index: Int?) -> LyricScrollSpring {
         guard let index, let lines = PlayerService.shared.lyrics?.lines,
               index > 0, lines.indices.contains(index),
