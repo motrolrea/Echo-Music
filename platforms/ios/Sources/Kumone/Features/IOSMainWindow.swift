@@ -226,9 +226,11 @@ public struct IOSMainWindow: View {
         .overlay(alignment: .topLeading) {
             if padSidebarCollapsed {
                 padSidebarToggle
-                    .padding(.leading, 8)
-                    .padding(.top, 8)
-                    .zIndex(1)
+                    // 全屏时窗口忽略安全区，按钮要避开设在左上角的状态栏时间，
+                    // 并抬高层级，避免唱片架的手势抢走点击。
+                    .padding(.leading, 18)
+                    .padding(.top, 26)
+                    .zIndex(10)
             }
         }
         // iPad 不盖全屏播放页：任何「打开正在播放」都回到右侧常驻唱片架。
@@ -475,7 +477,7 @@ public struct IOSMainWindow: View {
                         .allowsHitTesting(false)
                 }
                 .shadow(color: .black.opacity(0.45), radius: 9, y: 6)
-                .frame(width: 44, height: 44)
+                .frame(width: 52, height: 52)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1196,6 +1198,7 @@ struct IOSMiniPlayerBar: View {
     }
 
     @EnvironmentObject private var player: PlayerService
+    @AppStorage("moumusic.miniPlayerSwipeTracks") private var swipeTracksEnabled = true
     let presentation: Presentation
 
     var body: some View {
@@ -1274,8 +1277,10 @@ struct IOSMiniPlayerBar: View {
         let mode = UserDefaults.standard.string(forKey: "moumusic.miniPlayerSecondLine") ?? "lyric"
         if mode != "artist",
            let lyrics = player.lyrics,
-           let index = lyrics.activeIndex(at: player.lyricDisplayTime
-                                          + SettingsManager.shared.effectiveLyricsOffset + 0.2),
+           let index = lyrics.activeIndex(at: LyricTiming.effectiveProgress(
+               player.lyricDisplayTime,
+               userOffset: SettingsManager.shared.effectiveLyricsOffset,
+               wordTimed: SettingsManager.shared.verbatimLyrics && lyrics.hasVerbatimTimings)),
            lyrics.lines.indices.contains(index) {
             let text = lyrics.lines[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty { return text }
@@ -1349,8 +1354,22 @@ struct IOSMiniPlayerBar: View {
     private var expandGesture: some Gesture {
         DragGesture(minimumDistance: 8)
             .onEnded { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                // 横向滑动切歌（可在播放设置中关闭），纵向滑动展开播放页。
+                if swipeTracksEnabled,
+                   !player.isFMMode,
+                   abs(dx) > abs(dy) * 1.4,
+                   abs(dx) > 56 || abs(value.predictedEndTranslation.width) > 150 {
+                    if dx < 0 {
+                        player.next()
+                    } else {
+                        player.previous()
+                    }
+                    return
+                }
                 guard NowPlayingPresentationMetrics.shouldExpandFromMiniPlayer(
-                    translation: value.translation.height,
+                    translation: dy,
                     predictedTranslation: value.predictedEndTranslation.height
                 ) else { return }
                 showNowPlaying()

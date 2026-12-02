@@ -4,6 +4,13 @@ import Foundation
 import UIKit
 #endif
 
+enum LyricTiming {
+    static func effectiveProgress(_ position: TimeInterval, userOffset: TimeInterval,
+                                  wordTimed: Bool) -> TimeInterval {
+        position + userOffset + (wordTimed ? 0 : 0.2)
+    }
+}
+
 enum RepeatMode: String, CaseIterable {
     case off, all, one
 
@@ -574,17 +581,19 @@ final class PlayerService: ObservableObject {
     /// 歌词行高亮和逐字高亮都读这一个投影值，不再各自去取引擎时间。
     private struct LyricClock {
         private var anchorPosition: TimeInterval = 0
-        private var anchorDate = Date()
+        private var anchorUptime = ProcessInfo.processInfo.systemUptime
         private var rate: Double = 0
 
-        mutating func reanchor(to position: TimeInterval, rate: Double, at date: Date = Date()) {
+        mutating func reanchor(to position: TimeInterval, rate: Double,
+                               at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime) {
             anchorPosition = position.isFinite ? max(position, 0) : 0
             self.rate = rate.isFinite ? max(rate, 0) : 0
-            anchorDate = date
+            anchorUptime = uptime
         }
 
-        func position(at date: Date = Date(), duration: TimeInterval) -> TimeInterval {
-            let elapsed = max(date.timeIntervalSince(anchorDate), 0)
+        func position(at uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
+                      duration: TimeInterval) -> TimeInterval {
+            let elapsed = max(uptime - anchorUptime, 0)
             let estimated = max(anchorPosition + elapsed * rate, 0)
             guard duration.isFinite, duration > 0 else { return estimated }
             return min(estimated, duration)
@@ -605,9 +614,13 @@ final class PlayerService: ObservableObject {
 
     private var lyricReferenceTime: TimeInterval { lyricDisplayTime }
 
+    private var lyricClockRate: Double {
+        isPlaying && engine.timeControlStatus == .playing ? Double(engine.rate) : 0
+    }
+
     /// 让歌词时钟以 position 为新锚点，并立即刷新一次当前行。
     private func syncLyrics(at position: TimeInterval) {
-        lyricClock.reanchor(to: position, rate: isPlaying ? Double(playbackRate) : 0)
+        lyricClock.reanchor(to: position, rate: lyricClockRate)
         updateLyricsCursor(at: position)
     }
 
@@ -799,7 +812,7 @@ final class PlayerService: ObservableObject {
                 }
                 if self.isRestoringSeek { lyricSample = self.progress }
                 self.lyricClock.reanchor(to: lyricSample,
-                                         rate: self.isPlaying ? Double(self.playbackRate) : 0)
+                                         rate: self.lyricClockRate)
                 self.updateLyricsCursor(at: self.lyricClock.position(duration: self.duration))
 
                 // Self-healing: once no fade is running, the audible state must match what the UI says
@@ -853,6 +866,9 @@ final class PlayerService: ObservableObject {
                 guard let self else { return }
                 self.updateListeningTime()
                 self.isBuffering = self.engine.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                let position = self.isRestoringSeek ? self.progress
+                    : (self.pendingLyricSeek ?? self.livePlaybackTime)
+                self.syncLyrics(at: position)
             }
         }
 
@@ -937,6 +953,31 @@ final class PlayerService: ObservableObject {
             ToastCenter.shared.show(String(localized: "已添加到下一首播放"))
             publishWidgetSnapshot()
         }
+    }
+
+    /// 长按拖动调整即将播放的顺序。`toOffset` 是即将播放列表里的目标位置。
+    /// 重排后统一写回当前队列尾部，保证后续播放顺序与界面一致。
+    func moveUpcoming(fromOffsets: IndexSet, toOffset: Int) {
+        var list = upcomingTracks
+        guard !list.isEmpty else { return }
+        let moving = fromOffsets.sorted().map { list[$0] }
+        guard !moving.isEmpty else { return }
+        for index in fromOffsets.sorted(by: >) {
+            list.remove(at: index)
+        }
+        let removed = fromOffsets.filter { $0 < toOffset }.count
+        let target = min(max(toOffset - removed, 0), list.count)
+        list.insert(contentsOf: moving, at: target)
+
+        playNextList = []
+        if shuffleEnabled {
+            let head = Array(shuffledQueue.prefix(max(currentIndex + 1, 0)))
+            shuffledQueue = head + list
+        } else {
+            let head = Array(queue.prefix(max(currentIndex + 1, 0)))
+            queue = head + list
+        }
+        publishWidgetSnapshot()
     }
 
     /// 相似歌曲: queues NetEase's similar songs (`/v1/discovery/simiSong`) after the current track.
@@ -1104,9 +1145,8 @@ final class PlayerService: ObservableObject {
     /// 逐字歌词使用作词人给的原生时间戳，不做提前。
     private func updateLyricsCursor(at seconds: TimeInterval) {
         let wordTimed = SettingsManager.shared.verbatimLyrics && (lyrics?.hasVerbatimTimings ?? false)
-        let advance: TimeInterval = wordTimed ? 0 : 0.2
-        let offset = SettingsManager.shared.lyricsOffset
-        let index = lyrics?.activeIndex(at: seconds + offset + advance)
+        let index = lyrics?.activeIndex(at: LyricTiming.effectiveProgress(
+            seconds, userOffset: SettingsManager.shared.lyricsOffset, wordTimed: wordTimed))
         let previousIndex = lyricsCursor.activeIndex
         if index != lyricsCursor.activeIndex {
             lyricsCursor.activeIndex = index
@@ -1234,7 +1274,7 @@ final class PlayerService: ObservableObject {
                     // 这里只把时钟重锚到目标，避免回调比音频到位更早时歌词被拉回旧位置。
                     if let target = self.pendingLyricSeek {
                         self.lyricClock.reanchor(to: target,
-                                                 rate: self.isPlaying ? Double(self.playbackRate) : 0)
+                                                 rate: self.lyricClockRate)
                         self.updateLyricsCursor(at: target)
                     }
                     let completions = self.queuedSeekCompletions
@@ -1304,18 +1344,20 @@ final class PlayerService: ObservableObject {
 
     /// Jump to a track in the upcoming list (queue panel click).
     func jumpTo(_ track: Track) {
+        if let idx = activeQueue.firstIndex(where: { $0.playbackKey == track.playbackKey }) {
+            if idx == currentIndex { return }
+            currentIndex = idx
+            startPlaying(track)
+            return
+        }
         if let nextIdx = playNextList.firstIndex(where: { $0.playbackKey == track.playbackKey }) {
             playNextList.removeSubrange(0...nextIdx)
             startPlaying(track, indexUnchanged: true)
-            return
-        }
-        if let idx = activeQueue.firstIndex(where: { $0.playbackKey == track.playbackKey }) {
-            currentIndex = idx
-            startPlaying(track)
         }
     }
 
     func removeFromUpcoming(_ track: Track) {
+        guard track.playbackKey != currentTrack?.playbackKey else { return }
         if let idx = playNextList.firstIndex(where: { $0.playbackKey == track.playbackKey }) {
             playNextList.remove(at: idx)
             return

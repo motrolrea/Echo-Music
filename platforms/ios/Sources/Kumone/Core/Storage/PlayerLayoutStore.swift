@@ -40,19 +40,16 @@ final class PlayerLayoutStore: ObservableObject {
 
     @Published var lyricsScale: CGFloat {
         didSet {
-            lyricsScale = min(max(lyricsScale, CGFloat(0.72)), CGFloat(1.28))
             save()
         }
     }
     @Published var lyricsLineSpacing: CGFloat {
         didSet {
-            lyricsLineSpacing = min(max(lyricsLineSpacing, CGFloat(0)), CGFloat(48))
             save()
         }
     }
     @Published var lyricsCurrentLineFontSize: CGFloat {
         didSet {
-            lyricsCurrentLineFontSize = min(max(lyricsCurrentLineFontSize, CGFloat(20)), CGFloat(48))
             save()
         }
     }

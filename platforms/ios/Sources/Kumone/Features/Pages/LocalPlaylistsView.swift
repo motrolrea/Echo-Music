@@ -1,8 +1,9 @@
-﻿import SwiftUI
+﻿﻿import SwiftUI
 import UniformTypeIdentifiers
 
 struct LocalPlaylistsView: View {
     @StateObject private var store = LocalPlaylistStore.shared
+    @ObservedObject private var favorites = FavoritesStore.shared
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var settings: SettingsManager
     @State private var showImport = false
@@ -20,6 +21,10 @@ struct LocalPlaylistsView: View {
                     likedSongsRow
                 }
                 .buttonStyle(.plain)
+
+                if !favoritePlaylists.isEmpty {
+                    favoritePlaylistsSection
+                }
 
                 if store.playlists.isEmpty {
                     VStack(spacing: 14) {
@@ -149,6 +154,103 @@ struct LocalPlaylistsView: View {
                 newName = ""
             }
             Button("取消", role: .cancel) { newName = "" }
+        }
+    }
+
+    /// 本机收藏的歌单：来自「收藏到本地」的在线歌单，离线也能直接进入。
+    private var favoritePlaylists: [FavoriteCollection] {
+        favorites.items.filter { $0.kind == .playlist }
+    }
+
+    private var favoritePlaylistsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("收藏的歌单")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(favoritePlaylists.count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, Theme.Layout.contentInset)
+
+            LazyVStack(spacing: 10) {
+                ForEach(favoritePlaylists) { item in
+                    if let destination = favoriteDestination(item) {
+                        NavigationLink(value: destination) {
+                            favoritePlaylistRow(item)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("取消收藏", role: .destructive) {
+                                favorites.remove(item)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, Theme.Layout.contentInset)
+        }
+        .padding(.top, 4)
+    }
+
+    private func favoritePlaylistRow(_ item: FavoriteCollection) -> some View {
+        HStack(spacing: 12) {
+            CachedAsyncImage(url: item.coverURL?.resizedImageURL(160)) {
+                Color.primary.opacity(0.08)
+                    .overlay {
+                        Image(systemName: "music.note.list")
+                            .foregroundStyle(.secondary)
+                    }
+            }
+            .frame(width: 58, height: 58)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.name)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text([item.subtitle, favoritePlatformName(item.source)]
+                        .compactMap { $0 }
+                        .joined(separator: " · "))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(10)
+        .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contentShape(Rectangle())
+    }
+
+    private func favoritePlatformName(_ source: String) -> String {
+        LXCatalogPlatform.displayName(for: source)
+    }
+
+    private func favoriteDestination(_ item: FavoriteCollection) -> Destination? {
+        let source = item.source.lowercased()
+        let netease = ["wy", "163", "netease", "neteasecloudmusic", "cloudmusic"]
+        if netease.contains(source), let id = Int(item.providerID) {
+            return .playlist(id)
+        }
+        switch source {
+        case "kw", "kuwo":
+            return .lxPlaylist(source: .kw, id: item.providerID)
+        case "kg", "kugou":
+            return .lxPlaylist(source: .kg, id: item.providerID)
+        case "tx", "qq", "qqmusic", "qq-music":
+            return .lxPlaylist(source: .tx, id: item.providerID)
+        case "mg", "migu":
+            return .lxPlaylist(source: .mg, id: item.providerID)
+        case "sd", "soda", "qishui":
+            return .lxPlaylist(source: .sd, id: item.providerID)
+        default:
+            return nil
         }
     }
 

@@ -99,7 +99,9 @@ final class CodaLyricGeometry: ObservableObject {
     fileprivate var active: Int?
     @MainActor func follow(_ index: Int) {
         guard active != index else { return }; active = index
-        guard let target = frames[index], height > 0 else { movement = nil; return }
+        guard let target = frames[index], height.isFinite, height > 0,
+              offset.isFinite, target.minY.isFinite, target.height.isFinite,
+              target.height > 0 else { movement = nil; return }
         let destination = (height - target.height) * 0.36 - target.minY
         let distance = offset - destination
         guard abs(distance) >= 1, abs(distance) < height * 0.75 else { movement = nil; return }
@@ -153,16 +155,49 @@ private struct CodaColumnModifier: ViewModifier {
     @StateObject private var geometry = CodaLyricGeometry()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func body(content: Content) -> some View {
-        content.environment(\.codaLyricsGeometry, geometry)
-            .background(GeometryReader { proxy in
-                Color.clear.onAppear { geometry.height = proxy.size.height }
-                    .onChange(of: proxy.size.height) { geometry.height = $0 }
-            })
-            .onPreferenceChange(CodaFrameKey.self) { geometry.frames = $0 }
-            .onChange(of: active) { index in
-                if !reduceMotion, let index { geometry.follow(index) }
-                else { geometry.movement = nil }
-            }
+        ScrollViewReader { scroll in
+            content.environment(\.codaLyricsGeometry, geometry)
+                .background(GeometryReader { proxy in
+                    Color.clear.onAppear { geometry.height = proxy.size.height }
+                        .onChange(of: proxy.size) { size in
+                            geometry.height = size.height.isFinite ? max(size.height, 0) : 0
+                            realign(scroll)
+                        }
+                })
+                .onPreferenceChange(CodaFrameKey.self) { frames in
+                    let valid = frames.filter { _, frame in
+                        !frame.isNull && !frame.isInfinite
+                            && frame.minX.isFinite && frame.minY.isFinite
+                            && frame.width.isFinite && frame.height.isFinite
+                            && frame.width > 0 && frame.height > 0
+                    }
+                    guard geometry.frames != valid else { return }
+                    let layoutChanged = valid.contains { index, frame in
+                        guard let previous = geometry.frames[index] else { return false }
+                        return previous != frame
+                    }
+                    let activeArrived = active.map {
+                        geometry.frames[$0] == nil && valid[$0] != nil
+                    } ?? false
+                    geometry.frames = valid
+                    if layoutChanged || activeArrived { realign(scroll) }
+                }
+                .onChange(of: active) { index in
+                    if !reduceMotion, let index { geometry.follow(index) }
+                    else { geometry.active = index; geometry.movement = nil }
+                }
+        }
+    }
+
+    private func realign(_ scroll: ScrollViewProxy) {
+        geometry.movement = nil
+        geometry.active = active
+        guard geometry.height > 0, let active, geometry.frames[active] != nil else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            scroll.scrollTo(active, anchor: UnitPoint(x: 0.5, y: 0.36))
+        }
     }
 }
 private struct CodaRowModifier: ViewModifier {

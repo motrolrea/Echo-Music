@@ -508,7 +508,7 @@ struct NowPlayingView: View {
         case .immersive:
             padSplitLayout(size: size, full: true, style: .immersive)
         case .minimal:
-            padSplitLayout(size: size, full: true, style: .minimal)
+            padMinimalLayout(size: size, full: true)
         case .lyrics, .amll:
             padSplitLayout(size: size, full: true, style: .amll)
         case .vinyl:
@@ -535,7 +535,7 @@ struct NowPlayingView: View {
             case .immersive:
                 padSplitLayout(size: size, full: false, style: .immersive)
             case .minimal:
-                padSplitLayout(size: size, full: false, style: .minimal)
+                padMinimalLayout(size: size, full: false)
             case .lyrics, .amll:
                 padSplitLayout(size: size, full: false, style: .amll)
             case .vinyl:
@@ -630,6 +630,35 @@ struct NowPlayingView: View {
                     CompactVolumeControl()
                         .frame(maxWidth: controlsWidth)
                 }
+            }
+            .padding(.horizontal, horizontalPadding + 4)
+            .padding(.bottom, full ? 20 : 8)
+        }
+    }
+
+    /// 简洁模式：小封面挂在标题行，歌词铺满整行，不再像沉浸模式那样
+    /// 左右各占一半放一张大封面，两种样式一眼就能分辨。
+    private func padMinimalLayout(size: CGSize, full: Bool) -> some View {
+        let horizontalPadding = full ? max(30, size.width * 0.05) : 20
+        let artSize: CGFloat = full ? 86 : 72
+        return VStack(spacing: full ? 18 : 12) {
+            HStack(spacing: 14) {
+                artworkView(size: artSize)
+                compactTrackMetaView
+                Spacer(minLength: 0)
+            }
+            // 全屏时左上角是收起按钮、右上角是更多菜单，抬头要避开。
+            .padding(.leading, full ? 64 : horizontalPadding)
+            .padding(.trailing, full ? 56 : horizontalPadding)
+            .padding(.top, compactTitleTopPadding)
+
+            IOSMinimalLyricsColumn(fontSize: 30, inactiveFontSize: 20) {}
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, horizontalPadding + (full ? 26 : 8))
+
+            VStack(spacing: 10) {
+                NowPlayingScrubber(onShowQuality: { activeSheet = .quality })
+                CompactTransportControls()
             }
             .padding(.horizontal, horizontalPadding + 4)
             .padding(.bottom, full ? 20 : 8)
@@ -880,7 +909,8 @@ struct NowPlayingView: View {
 
     private var shelfSideLyrics: some View {
         let isCurrent = shelfFocusTrack?.id == player.currentTrack?.id
-        let lines = isCurrent ? (player.lyrics?.lines ?? []).map(\.text)
+        let lyricLines = isCurrent ? (player.lyrics?.lines ?? []) : []
+        let lines = isCurrent ? lyricLines.map(\.text)
             : (shelfFocusTrack.flatMap { shelfFocusLyrics[$0.id] } ?? [])
         let active = isCurrent ? (lyricsCursor.activeIndex ?? 0) : 0
         return GeometryReader { geo in
@@ -893,15 +923,32 @@ struct NowPlayingView: View {
                                 .foregroundStyle(.secondary)
                         } else {
                             ForEach(lines.indices, id: \.self) { index in
-                                Text(lines[index])
-                                    .font(.system(size: index == active ? 28.5 : 18,
-                                                  weight: index == active ? .semibold : .regular))
-                                    .foregroundStyle(Color.primary.opacity(index == active ? 1 : 0.4))
-                                    .lineLimit(2)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
-                                    .modifier(ShelfLyricsEdgeBlur(viewportHeight: geo.size.height))
-                                    .id(index)
+                                Group {
+                                    // 全屏侧栏也要逐字歌词：与播放页共用 KaraokeLyricLine。
+                                    if isCurrent, lyricLines.indices.contains(index) {
+                                        let line = lyricLines[index]
+                                        KaraokeLyricLine(
+                                            line: line,
+                                            words: settings.verbatimLyrics && line.hasVerbatimTimings
+                                                ? (line.words ?? []) : [],
+                                            size: index == active ? 28.5 : 18,
+                                            weight: index == active ? .semibold : .regular,
+                                            alignment: .left,
+                                            playing: index == active && player.isPlaying && settings.verbatimLyrics
+                                        )
+                                    } else {
+                                        Text(lines[index])
+                                            .font(.system(size: index == active ? 28.5 : 18,
+                                                          weight: index == active ? .semibold : .regular))
+                                    }
+                                }
+                                .foregroundStyle(Color.primary)
+                                .opacity(index == active ? 1 : 0.4)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
+                                .modifier(ShelfLyricsEdgeBlur(viewportHeight: geo.size.height))
+                                .id(index)
                             }
                         }
                     }
@@ -936,7 +983,9 @@ struct NowPlayingView: View {
         let landscape = showsSideLyrics || size.width > size.height
         let phonePortrait = !shelfIsPad && !landscape
         let controlsHeight: CGFloat = vocal ? (landscape ? 108 : 146) : (landscape ? 86 : 98)
-        let lyricsHeight: CGFloat = shelfIsPad ? 108 : (landscape ? 69.5 : 74)
+        // 竖屏歌词整体再上移 15pt：加高容器顶部留白（内容顶部对齐），
+        // 这样只看歌词上移，下方进度与控制在原位。
+        let lyricsHeight: CGFloat = shelfIsPad ? 108 : (landscape ? 69.5 : 89)
         // 全屏时左上角有展开/关闭按钮，标题左右都要避开。
         let headerInset: CGFloat = (embedded && !fillsWindow) ? 28 : 78
         return VStack(spacing: 2) {
@@ -1658,11 +1707,33 @@ struct NowPlayingView: View {
 
     @ViewBuilder
     private var nowPlayingPlaybackActions: some View {
+        playerModeMenu
         PlayerPlaybackModeMenu()
         Button {
             airPlayRequest += 1
         } label: {
             Label("AirPlay", systemImage: "airplayaudio")
+        }
+    }
+
+    /// 在播放页直接切换播放器样式，无需回到设置。
+    private var playerModeMenu: some View {
+        Menu {
+            ForEach(NowPlayingMode.pickerCases) { mode in
+                Button {
+                    withAnimation(AppAnimation.standard) {
+                        settings.nowPlayingMode = mode
+                    }
+                } label: {
+                    if mode == settings.nowPlayingMode {
+                        Label(mode.displayName, systemImage: "checkmark")
+                    } else {
+                        Text(mode.displayName)
+                    }
+                }
+            }
+        } label: {
+            Label("播放器样式：\(settings.nowPlayingMode.displayName)", systemImage: "rectangle.3.group")
         }
     }
 
@@ -2929,6 +3000,7 @@ private struct CompactSecondaryControls: View {
 
 private struct CompactQueueContent: View {
     @EnvironmentObject private var player: PlayerService
+    @State private var queueAnchor = UUID()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -2966,12 +3038,22 @@ private struct CompactQueueContent: View {
                     .font(.title3.weight(.bold))
                     .foregroundStyle(.white)
                 Spacer()
+                Button {
+                    withAnimation(.easeInOut(duration: 0.3)) {
+                        queueAnchor = UUID()
+                    }
+                } label: {
+                    Label("定位当前", systemImage: "scope")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.8))
+                }
+                .buttonStyle(.plain)
                 Text("\(player.upcomingTracks.count) 首")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.white.opacity(0.46))
             }
 
-            if player.upcomingTracks.isEmpty {
+            if player.upcomingTracks.isEmpty && player.currentTrack == nil {
                 VStack(spacing: 8) {
                     Image(systemName: "list.bullet")
                         .font(.system(size: 28, weight: .light))
@@ -2981,23 +3063,51 @@ private struct CompactQueueContent: View {
                 .foregroundStyle(.white.opacity(0.5))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView(showsIndicators: false) {
-                    LazyVStack(spacing: 4) {
-                        ForEach(
-                            Array(player.upcomingTracks.prefix(100).enumerated()),
-                            id: \.offset
-                        ) { _, track in
+                ScrollViewReader { proxy in
+                    List {
+                        if let current = player.currentTrack {
+                            CompactQueueRow(track: current, isCurrent: true)
+                                .id("queue-current")
+                                .modifier(QueueRowChrome())
+                        }
+                        ForEach(Array(player.upcomingTracks.enumerated()), id: \.element.playbackKey) { _, track in
                             CompactQueueRow(track: track)
+                                .id(track.playbackKey)
+                                .modifier(QueueRowChrome())
+                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                    Button(role: .destructive) {
+                                        player.removeFromUpcoming(track)
+                                    } label: {
+                                        Label("移除", systemImage: "trash")
+                                    }
+                                }
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        player.removeFromUpcoming(track)
+                                    } label: {
+                                        Label("从队列移除", systemImage: "trash")
+                                    }
+                                }
+                        }
+                        // 长按拖动即可调整接下来的播放顺序。
+                        .onMove { player.moveUpcoming(fromOffsets: $0, toOffset: $1) }
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .scrollIndicators(.hidden)
+                    .mask(
+                        LinearGradient(
+                            colors: [.black, .black, .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .onChange(of: queueAnchor) { _ in
+                        withAnimation(.easeInOut(duration: 0.3)) {
+                            proxy.scrollTo("queue-current", anchor: .center)
                         }
                     }
                 }
-                .mask(
-                    LinearGradient(
-                        colors: [.black, .black, .clear],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
             }
         }
         .padding(.top, 6)
@@ -3034,11 +3144,13 @@ private struct CompactQueueContent: View {
 
 private struct CompactQueueRow: View {
     let track: Track
+    var isCurrent: Bool = false
 
     @EnvironmentObject private var player: PlayerService
 
     var body: some View {
         Button {
+            guard !isCurrent else { return }
             player.jumpTo(track)
         } label: {
             HStack(spacing: 11) {
@@ -3050,7 +3162,7 @@ private struct CompactQueueRow: View {
                     HStack(spacing: 5) {
                         Text(track.name)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.9))
+                            .foregroundStyle(isCurrent ? Theme.accent : .white.opacity(0.9))
                             .lineLimit(1)
                         if track.isVIP { VIPBadge(level: track.vipLevel) }
                     }
@@ -3062,15 +3174,29 @@ private struct CompactQueueRow: View {
 
                 Spacer(minLength: 4)
 
-                Text(Formatters.duration(track.duration))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.36))
+                if isCurrent {
+                    PlayingIndicator(animating: player.isPlaying)
+                } else {
+                    Text(Formatters.duration(track.duration))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.36))
+                }
             }
             .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(track.name)，\(track.artistNames)")
+    }
+}
+
+/// List 里的队列行：去掉默认背景、分隔线与左右缩进，贴合播放页的深色浮层。
+private struct QueueRowChrome: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
     }
 }
 

@@ -1,7 +1,7 @@
-#if os(iOS)
+﻿﻿#if os(iOS)
 import HealthKit
 import CoreLocation
-import WebKit
+import MapKit
 import SwiftUI
 import UIKit
 
@@ -459,10 +459,33 @@ private struct WorkoutMapCard: View {
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(Theme.accent)
                     }
+                    if let current = location.route.last, location.authorizationStatus == .authorizedWhenInUse
+                        || location.authorizationStatus == .authorizedAlways {
+                        Button {
+                            openURL(WorkoutMapCard.appleMapsURL(coordinate: current))
+                        } label: {
+                            Image(systemName: "arrow.triangle.turn.up.right.diamond")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Theme.accent)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("在地图 App 中打开")
+                    }
                 }
                 mapContent
             }
         }
+    }
+
+    /// 用系统 Apple 地图 App 打开当前位置，系统会按地区自动选择本地地图服务商。
+    static func appleMapsURL(coordinate: CLLocationCoordinate2D) -> URL {
+        var components = URLComponents(string: "https://maps.apple.com/")!
+        components.queryItems = [
+            URLQueryItem(name: "ll", value: "\(coordinate.latitude),\(coordinate.longitude)"),
+            URLQueryItem(name: "q", value: "当前锻炼位置"),
+            URLQueryItem(name: "z", value: "16")
+        ]
+        return components.url ?? URL(string: "https://maps.apple.com/")!
     }
 
     @ViewBuilder
@@ -478,9 +501,25 @@ private struct WorkoutMapCard: View {
                         subtitle: isRunning ? "走到室外或稍等几秒，路线会自动出现。" : "开始锻炼后，这里会跟着你走。",
                         showSettings: false)
         } else {
-            WorkoutTileMap(coordinates: location.route, followsLatest: true)
-                .frame(height: 190)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            ZStack(alignment: .bottomTrailing) {
+                WorkoutSystemMap(coordinates: location.route, followsLatest: true)
+                    .frame(height: 190)
+                if location.route.count > 1 {
+                    Button {
+                        openURL(WorkoutMapCard.appleMapsURL(coordinate: location.route[location.route.count - 1]))
+                    } label: {
+                        Label("地图 App", systemImage: "arrow.up.forward.app")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(.thinMaterial, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.primary)
+                    .padding(8)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 
@@ -512,169 +551,100 @@ private struct WorkoutMapCard: View {
 
 }
 
-private struct WorkoutTileMap: UIViewRepresentable {
+private struct WorkoutSystemMap: UIViewRepresentable {
     let coordinates: [CLLocationCoordinate2D]
     let followsLatest: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    func makeUIView(context: Context) -> WKWebView {
-        let webView = WKWebView(frame: .zero)
-        webView.navigationDelegate = context.coordinator
-        webView.isOpaque = false
-        webView.scrollView.isScrollEnabled = false
-        webView.loadHTMLString(Self.html, baseURL: URL(string: "https://server.arcgisonline.com"))
-        return webView
+    func makeUIView(context: Context) -> MKMapView {
+        let map = MKMapView(frame: .zero)
+        map.delegate = context.coordinator
+        map.isPitchEnabled = false
+        map.isRotateEnabled = false
+        map.showsCompass = false
+        map.showsUserLocation = false
+        map.pointOfInterestFilter = .excludingAll
+        return map
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {
-        let points = coordinates.filter {
-            CLLocationCoordinate2DIsValid($0)
-        }.map { [$0.latitude, $0.longitude] }
-        guard let data = try? JSONSerialization.data(withJSONObject: [
-            "points": points, "follow": followsLatest
-        ]), let json = String(data: data, encoding: .utf8) else { return }
-        context.coordinator.update(json, in: webView)
+    func updateUIView(_ map: MKMapView, context: Context) {
+        context.coordinator.apply(coordinates, followsLatest: followsLatest, to: map)
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
-        private var ready = false
-        private var sending = false
-        private var latest = ""
-        private var rendered = ""
+    final class Coordinator: NSObject, MKMapViewDelegate {
+        private var lastCount = 0
+        private var spanned = false
 
-        func update(_ json: String, in webView: WKWebView) {
-            DispatchQueue.main.async { [weak self, weak webView] in
-                guard let self = self, let webView = webView else { return }
-                self.latest = json
-                self.render(in: webView)
+        func apply(_ coordinates: [CLLocationCoordinate2D], followsLatest: Bool, to map: MKMapView) {
+            let valid = coordinates.filter(CLLocationCoordinate2DIsValid)
+            guard let last = valid.last else {
+                map.removeOverlays(map.overlays)
+                map.removeAnnotations(map.annotations)
+                lastCount = 0
+                return
+            }
+            guard valid.count != lastCount || lastCount == 0 else {
+                if followsLatest { center(map, on: last, animated: true) }
+                return
+            }
+            lastCount = valid.count
+            map.removeOverlays(map.overlays)
+            map.removeAnnotations(map.annotations)
+
+            let polyline = MKPolyline(coordinates: valid, count: valid.count)
+            map.addOverlay(polyline)
+
+            let start = MKPointAnnotation()
+            start.coordinate = valid[0]
+            start.title = "起点"
+            map.addAnnotation(start)
+            if valid.count > 1 {
+                let current = MKPointAnnotation()
+                current.coordinate = last
+                current.title = "当前位置"
+                map.addAnnotation(current)
+            }
+
+            if !spanned {
+                spanned = true
+                map.showAnnotations(map.annotations, animated: false)
+                if valid.count <= 1 { center(map, on: last, animated: false) }
+            } else if followsLatest {
+                center(map, on: last, animated: true)
             }
         }
 
-        private func render(in webView: WKWebView) {
-            guard ready, !sending, latest != rendered else { return }
-            let json = latest
-            sending = true
-            webView.callAsyncJavaScript("window.updateRoute(JSON.parse(json));",
-                                       arguments: ["json": json], in: nil,
-                                       in: .page) { [weak self, weak webView] result in
-                DispatchQueue.main.async {
-                    guard let self = self, let webView = webView else { return }
-                    self.sending = false
-                    if case .success = result { self.rendered = json }
-                    if self.latest != json { self.render(in: webView) }
-                }
-            }
+        private func center(_ map: MKMapView, on coordinate: CLLocationCoordinate2D, animated: Bool) {
+            let current = map.region
+            let target = MKCoordinateRegion(center: coordinate,
+                                            span: current.span.latitudeDelta > 0.02
+                                                ? MKCoordinateSpan(latitudeDelta: 0.01, longitudeDelta: 0.01)
+                                                : current.span)
+            map.setRegion(target, animated: animated)
         }
 
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            ready = true
-            rendered = ""
-            render(in: webView)
+        func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            guard let polyline = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
+            let renderer = MKPolylineRenderer(polyline: polyline)
+            renderer.strokeColor = UIColor(Theme.accent)
+            renderer.lineWidth = 4
+            renderer.lineJoin = .round
+            renderer.lineCap = .round
+            return renderer
         }
 
-        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            if navigationAction.navigationType == .linkActivated {
-                if let url = navigationAction.request.url,
-                   url.scheme == "https", url.host == "www.esri.com" {
-                    UIApplication.shared.open(url)
-                }
-                decisionHandler(.cancel)
-            } else {
-                decisionHandler(navigationAction.navigationType == .other ? .allow : .cancel)
-            }
+        func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            guard !(annotation is MKUserLocation) else { return nil }
+            let identifier = "workoutPin"
+            let view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier) as? MKMarkerAnnotationView
+                ?? MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: identifier)
+            view.annotation = annotation
+            view.markerTintColor = (annotation.title == "起点") ? .systemGreen : UIColor(Theme.accent)
+            view.displayPriority = .required
+            return view
         }
     }
-
-    private static let html = #"""
-    <!doctype html><html><head>
-    <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https://server.arcgisonline.com; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
-    <style>
-    html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#e9ede8}
-    canvas{display:block;width:100%;height:100%}
-    a{position:absolute;right:0;bottom:0;padding:3px 5px;background:#ffffffe6;color:#245d87;font:10px -apple-system,sans-serif}
-    #status{position:absolute;left:8px;top:8px;padding:5px 8px;border:0;border-radius:6px;background:#ffffffe6;color:#46564c;font:12px -apple-system,sans-serif}
-    </style></head><body><canvas aria-label="锻炼路线地图"></canvas><button id="status" hidden>底图暂时无法加载，点此重试；路线仍会记录</button>
-    <a href="https://www.esri.com/en-us/legal/terms/data-attributions">Sources: Esri, HERE, Garmin, USGS, Intermap, INCREMENT P, NRCan, Esri Japan, METI, Esri China (Hong Kong), Esri Korea, Esri (Thailand), NGCC, © OpenStreetMap contributors, and the GIS User Community</a>
-    <script>
-    const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
-    const cache=new Map(),pending=new Set(),failed=new Set();
-    let route=[],follow=true,active=0,queue=[],frame=0;
-    function project(p){
-      const lat=Math.max(-85.05112878,Math.min(85.05112878,p[0]))*Math.PI/180;
-      return [(p[1]+180)/360,(1-Math.log(Math.tan(Math.PI/4+lat/2))/Math.PI)/2];
-    }
-    function schedule(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;draw();});}
-    window.updateRoute=function(data){
-      route=data.points.map(project);
-      for(let i=1;i<route.length;i++)route[i][0]+=Math.round(route[i-1][0]-route[i][0]);
-      follow=data.follow;schedule();
-    };
-    function pump(){
-      while(active<4&&queue.length){
-        const tile=queue.shift();
-        if(cache.has(tile.key)||pending.has(tile.key)||failed.has(tile.key))continue;
-        active++;pending.add(tile.key);
-        const image=new Image();
-        image.onload=()=>{
-          cache.set(tile.key,image);
-          while(cache.size>256)cache.delete(cache.keys().next().value);
-          finish();
-        };
-        image.onerror=()=>{failed.add(tile.key);if(failed.size>256)failed.delete(failed.values().next().value);finish();};
-        function finish(){active--;pending.delete(tile.key);schedule();pump();}
-        const parts=tile.key.split('/');
-        image.src='https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/'+parts[0]+'/'+parts[2]+'/'+parts[1];
-      }
-    }
-    function draw(){
-      const w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;
-      const dpr=window.devicePixelRatio||1;
-      if(canvas.width!==Math.round(w*dpr)||canvas.height!==Math.round(h*dpr)){
-        canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);
-      }
-      ctx.setTransform(dpr,0,0,dpr,0,0);ctx.fillStyle='#e9ede8';ctx.fillRect(0,0,w,h);
-      let center=route.length?route[route.length-1]:project([39.9087,116.3975]),z=16;
-      if(!follow&&route.length){
-        let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
-        route.forEach(p=>{minX=Math.min(minX,p[0]);maxX=Math.max(maxX,p[0]);minY=Math.min(minY,p[1]);maxY=Math.max(maxY,p[1]);});
-        center=[(minX+maxX)/2,(minY+maxY)/2];
-        const scale=Math.min(Math.max(1,w-56)/Math.max(maxX-minX,1e-9),Math.max(1,h-64)/Math.max(maxY-minY,1e-9));
-        z=Math.max(0,Math.min(17,Math.floor(Math.log2(scale/256))));
-      }
-      const n=2**z,size=256*n,left=center[0]*size-w/2,top=center[1]*size-h/2;
-      queue=[];
-      let visibleTiles=0,loadedTiles=0,failedTiles=0;
-      for(let y=Math.floor(top/256);y<=Math.floor((top+h)/256);y++){
-        if(y<0||y>=n)continue;
-        for(let x=Math.floor(left/256);x<=Math.floor((left+w)/256);x++){
-          const key=z+'/'+((x%n+n)%n)+'/'+y,image=cache.get(key);
-          visibleTiles++;if(failed.has(key))failedTiles++;
-          if(image){
-            loadedTiles++;
-            cache.delete(key);cache.set(key,image);
-            ctx.drawImage(image,x*256-left,y*256-top,256,256);
-          }else queue.push({key});
-        }
-      }
-      document.getElementById('status').hidden=loadedTiles>0||failedTiles<visibleTiles||!visibleTiles;
-      pump();
-      const screen=p=>[p[0]*size-left,p[1]*size-top];
-      if(route.length){
-        ctx.beginPath();route.forEach((p,i)=>{const s=screen(p);if(i)ctx.lineTo(...s);else ctx.moveTo(...s);});
-        ctx.strokeStyle='#397deb';ctx.lineWidth=4;ctx.lineJoin='round';ctx.lineCap='round';ctx.stroke();
-        function dot(p,color){const s=screen(p);ctx.beginPath();ctx.arc(...s,6,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();ctx.strokeStyle='white';ctx.lineWidth=2;ctx.stroke();}
-        dot(route[0],'#28a65a');if(route.length>1)dot(route[route.length-1],'#397deb');
-      }
-    }
-    function retryTiles(){failed.clear();schedule();}
-    document.getElementById('status').addEventListener('click',retryTiles);
-    window.addEventListener('online',retryTiles);
-    window.addEventListener('resize',schedule);schedule();
-    </script></body></html>
-    """#
 }
 
 private struct WorkoutCard<Content: View>: View {
@@ -996,7 +966,7 @@ private struct WorkoutRecordDetail: View {
     }
 
     private var routeMap: some View {
-        WorkoutTileMap(coordinates: record.coordinates, followsLatest: false)
+        WorkoutSystemMap(coordinates: record.coordinates, followsLatest: false)
     }
 
     private var peakSection: some View {

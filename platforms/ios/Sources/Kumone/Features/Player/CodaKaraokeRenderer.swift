@@ -737,6 +737,7 @@ struct KaraokeGlyphRenderer {
     private var timing: [LyricTimingTextAttribute] = []
     private var ranges: [NSRange] = []
     private var size: CGFloat = 0
+    private var untimedReveal: Double = 1
 
     mutating func update(line: LyricLine, words: [LyricWord], segments: [RubySegment],
                          style: RubyAttributedString.Style) {
@@ -744,6 +745,7 @@ struct KaraokeGlyphRenderer {
         size = style.size
         cachedBounds = .null
         tiles = []
+        untimedReveal = words.isEmpty ? 1 : 0
         let joined = words.map(\.text).joined()
         let source = TimedLyricTextBuilder.attributes(from: words.map {
             LyricSyllable(text: $0.text, startTime: $0.start, endTime: $0.end)
@@ -776,13 +778,16 @@ struct KaraokeGlyphRenderer {
             tiles = makeTiles(attributed, bounds: bounds)
         }
         guard !tiles.isEmpty else {
+            context.saveGState()
+            context.setAlpha(untimedReveal == 1 ? 1 : 0.28)
             RubyAttributedString.draw(attributed, in: bounds, context: context)
+            context.restoreGState()
             return
         }
         let reduced = Platform.isReduceMotionEnabled
         for tile in tiles {
             let states = tile.timings.map { KaraokeGlyphVisualState.state(timing: $0, at: time) }
-            let progress = states.isEmpty ? 1 : states.map(\.reveal).reduce(0, +) / Double(states.count)
+            let progress = states.isEmpty ? untimedReveal : states.map(\.reveal).reduce(0, +) / Double(states.count)
             let lift = reduced ? 0 : (states.map(\.lift).max() ?? 0)
             let emphasis = reduced ? 0 : (states.map(\.emphasis).max() ?? 0)
             let glow = reduced ? 0 : (states.map(\.glow).max() ?? 0)

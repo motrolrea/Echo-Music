@@ -134,7 +134,9 @@ struct RecordShelfView: UIViewRepresentable {
             configuration = (wide, landscape, isPad)
             configurationFromLayout = SIMD4(Float(pitch), Float(rightGap), Float(leftGap), Float(groupX))
             configurationFromAppearance = SIMD4(albumScale, thicknessFactor, cameraPosition.x, cameraPosition.z)
-            configurationToLayout = SIMD4(isPad ? 0.17 : 0.25, wide ? 0.56 : 0.74,
+            // 手机竖屏书脊排布更紧凑；横屏与 iPad 保持原样。
+            configurationToLayout = SIMD4(isPad ? 0.17 : (landscape ? 0.25 : 0.21),
+                                          wide ? 0.56 : 0.74,
                                           wide ? 0.65 : 0.76, wide ? -0.18 : 0)
             let baseScale: Float = wide ? 1.10 : 1.40
             configurationToAppearance = SIMD4(

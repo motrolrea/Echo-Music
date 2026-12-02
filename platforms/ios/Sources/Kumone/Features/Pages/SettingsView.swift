@@ -43,6 +43,7 @@ struct SettingsView: View {
     @AppStorage("moumusic.mixWithOthers") private var mixWithOthers = false
     @AppStorage("moumusic.hapticsEnabled") private var hapticsEnabled = true
     @AppStorage("moumusic.autoPlayLast") private var autoPlayLast = false
+    @AppStorage("moumusic.miniPlayerSwipeTracks") private var miniPlayerSwipeTracks = true
     @AppStorage("moumusic.vipReminder") private var vipReminder = true
     @AppStorage("moumusic.qualityDowngradeNotice") private var qualityDowngradeNotice = true
     @AppStorage("moumusic.vipThirdPartyFallback") private var vipThirdPartyFallback = false
@@ -127,6 +128,10 @@ struct SettingsView: View {
                 Toggle("播放暂停淡入淡出", isOn: $fadeEnabled)
                 Toggle("网易云每日自动签到", isOn: $neteaseAutoSignIn)
                 Toggle("启动时自动播放上次歌曲", isOn: $autoPlayLast)
+                Toggle("在迷你播放器左右滑动切歌", isOn: $miniPlayerSwipeTracks)
+                Text("开启后，在底栏迷你播放器上向左或向右滑动即可切换上/下一首；纵向滑动仍然是展开播放页。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Toggle("第三方音源播放会员歌时提醒", isOn: $vipReminder)
                 Toggle("音质降级时提示", isOn: $qualityDowngradeNotice)
                 Text("所选音质（如母带、环绕声）这首歌没有、改按较低音质播放时，是否弹出提示。关闭后只在诊断日志里记录。")

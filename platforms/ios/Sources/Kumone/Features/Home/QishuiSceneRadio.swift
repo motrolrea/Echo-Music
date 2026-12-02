@@ -161,10 +161,16 @@ private struct QishuiSceneCard: View {
                         CachedAsyncImage(url: covers[offset].resizedImageURL(320)) {
                             Color.black.opacity(0.3)
                         }
+                        // 切换时旧封面轻微放大、虚化淡出，新封面从略大的取景
+                        // 缓缓回落到 1:1，比单纯淡入更有纵深感。只做图层变换，
+                        // 不额外解码或叠加模糊视图，多卡片同时轮播也不掉帧。
+                        .scaleEffect(offset == index ? 1 : 1.14)
+                        .blur(radius: offset == index ? 0 : 4)
                         .opacity(offset == index ? 1 : 0)
                     }
                 }
-                .animation(.easeInOut(duration: 0.7), value: index)
+                .animation(.easeInOut(duration: 0.95), value: index)
+                .drawingGroup()
             }
         }
     }
