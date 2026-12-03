@@ -1198,9 +1198,9 @@ struct MyProfileView: View {
         if level > 0 { items.append(.init(title: "等级", value: "Lv.\(level)")) }
         if let playlists { items.append(.init(title: "歌单", value: "\(playlists)")) }
         if let hearts { items.append(.init(title: "红心", value: "\(hearts)")) }
-        items.append(.init(title: "听歌", value: listens.map(String.init) ?? "未获取"))
-        items.append(.init(title: "关注", value: follows.map(String.init) ?? "未获取"))
-        items.append(.init(title: "粉丝", value: fans.map(String.init) ?? "未获取"))
+        if let listens { items.append(.init(title: "听歌", value: "\(listens)")) }
+        if let follows { items.append(.init(title: "关注", value: "\(follows)")) }
+        if let fans { items.append(.init(title: "粉丝", value: "\(fans)")) }
         return items
     }
 
