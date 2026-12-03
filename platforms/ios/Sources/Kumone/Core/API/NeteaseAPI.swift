@@ -135,7 +135,7 @@ enum NeteaseAPI {
     /// Returns the experience gained, 0 when already signed in today, nil on failure.
     static func dailySignIn() async -> Int? {
         var gained = 0
-        var anyOK = false
+        var completed = 0
         for type in [0, 1] {
             // 用原始 JSON 解析而不是严格 Decodable：不同客户端版本的 point/msg
             // 类型并不一致，严格解码失败会让签到静默变成「没用」。
@@ -143,14 +143,16 @@ enum NeteaseAPI {
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let code = intValue(root["code"]) else { continue }
             if code == 200 {
-                anyOK = true
+                completed += 1
                 gained += intValue(root["point"]) ?? 0
             } else if code == -2 {
                 // 今天已经签过。
-                anyOK = true
+                completed += 1
             }
         }
-        return anyOK ? gained : nil
+        // 两种签到分别发放经验；部分成功不能写入全天完成标记，
+        // 下次打开时重试失败的类型，已完成的类型会返回 -2。
+        return completed == 2 ? gained : nil
     }
 
     static func userAccount() async throws -> UserProfile? {

@@ -23,6 +23,7 @@ public struct IOSMainWindow: View {
     @ObservedObject private var dynamicWallpaper = DynamicWallpaperStore.shared
     /// 本机收藏的歌单：iPad 侧栏也要和手机歌单页一样能直接进入。
     @ObservedObject private var favorites = FavoritesStore.shared
+    @ObservedObject private var localPlaylists = LocalPlaylistStore.shared
     /// 当前平台（非网易云）的账号歌单，侧栏随平台切换。
     @State private var padPlatformPlaylists: [PadPlaylistItem] = []
     @Namespace private var nowPlayingTransition
@@ -403,6 +404,18 @@ public struct IOSMainWindow: View {
                             selectedTab = .playlists
                             padShelfActive = false
                         }
+                        padSidebarLink(title: "我喜欢的音乐", icon: "heart.fill",
+                                       active: false) {
+                            openPadPlaylist(PadPlaylistItem(id: "local-liked", name: "我喜欢的音乐",
+                                                           destination: .likedSongs))
+                        }
+                        ForEach(localPlaylists.playlists) { playlist in
+                            padSidebarLink(title: playlist.name, icon: "music.note",
+                                           active: false) {
+                                openPadPlaylist(PadPlaylistItem(id: playlist.id.uuidString, name: playlist.name,
+                                                               destination: .localPlaylist(playlist.id)))
+                            }
+                        }
                         if sidebarPlaylists.isEmpty {
                             Text("暂无已同步歌单")
                                 .font(.system(size: 12.5))
@@ -424,7 +437,7 @@ public struct IOSMainWindow: View {
                                 .padding(.horizontal, 22)
                                 .padding(.top, 10)
                                 .padding(.bottom, 2)
-                            ForEach(favoritePlaylists.prefix(5)) { item in
+                            ForEach(favoritePlaylists) { item in
                                 padSidebarLink(title: item.name, icon: "bookmark",
                                                active: false) {
                                     openFavoritePlaylist(item)
@@ -471,16 +484,16 @@ public struct IOSMainWindow: View {
                 PadPlaylistItem(id: "wy-\($0.id)", name: $0.name, destination: .playlist($0.id))
             }
         }
-        return padPlatformPlaylists
+        return padPlatformPlaylists.filter { $0.id.hasPrefix("\(padHomePlatform.rawValue)-") }
     }
 
     /// 切换平台时侧栏歌单也要跟着换，不能一直显示网易云的列表。
     private var padPlaylistKey: String {
         switch padHomePlatform {
         case .wy: return "wy-\(account.createdPlaylists.count)-\(account.subscribedPlaylists.count)"
-        case .tx: return "tx-\(qqMusic.isLoggedIn)-\(qqMusic.avatarURL ?? "")"
-        case .kg: return "kg-\(kugou.isLoggedIn)"
-        case .sd: return "sd-\(qishui.isLoggedIn)"
+        case .tx: return "tx-\(qqMusic.isLoggedIn)-\(qqMusic.sessionRevision)"
+        case .kg: return "kg-\(kugou.isLoggedIn)-\(kugou.sessionRevision)"
+        case .sd: return "sd-\(qishui.isLoggedIn)-\(qishui.sessionRevision)"
         default: return "none"
         }
     }
@@ -490,9 +503,11 @@ public struct IOSMainWindow: View {
         case .tx:
             guard qqMusic.isLoggedIn, let cookie = qqMusic.cookie,
                   let lists = try? await QQMusicAPI.shared.userPlaylists(cookie: cookie) else {
+                guard !Task.isCancelled else { return }
                 padPlatformPlaylists = []
                 return
             }
+            guard !Task.isCancelled else { return }
             padPlatformPlaylists = lists.prefix(5).map {
                 PadPlaylistItem(id: "tx-\($0.id)", name: $0.name,
                                 destination: .lxPlaylist(source: .tx, id: $0.id))
@@ -501,9 +516,11 @@ public struct IOSMainWindow: View {
             guard kugou.isLoggedIn,
                   let cookie = await kugou.cookieWithDevice(),
                   let lists = try? await KugouAPI.shared.userPlaylists(cookie: cookie) else {
+                guard !Task.isCancelled else { return }
                 padPlatformPlaylists = []
                 return
             }
+            guard !Task.isCancelled else { return }
             padPlatformPlaylists = lists.prefix(5).map {
                 PadPlaylistItem(id: "kg-\($0.id)", name: $0.name,
                                 destination: .lxPlaylist(source: .kg, id: $0.id))
@@ -511,14 +528,17 @@ public struct IOSMainWindow: View {
         case .sd:
             guard qishui.isLoggedIn, let credential = qishui.credential,
                   let lists = try? await QishuiCatalogService.myPlaylists(credential: credential) else {
+                guard !Task.isCancelled else { return }
                 padPlatformPlaylists = []
                 return
             }
+            guard !Task.isCancelled else { return }
             padPlatformPlaylists = lists.prefix(5).map {
                 PadPlaylistItem(id: "sd-\($0.id)", name: $0.name,
                                 destination: .lxPlaylist(source: .sd, id: $0.id))
             }
         default:
+            guard !Task.isCancelled else { return }
             padPlatformPlaylists = []
         }
     }
@@ -1325,11 +1345,26 @@ struct IOSMiniPlayerBar: View {
     /// 横滑时整条迷你播放器跟手位移，松手后整框滑出、下一首从另一侧滑入。
     @State private var dragOffset: CGFloat = 0
     @State private var isSwitchingTrack = false
+    private enum DragAxis { case horizontal, vertical }
+    @State private var dragAxis: DragAxis?
+    @GestureState private var isDragging = false
 
     var body: some View {
         playerBarSurface
+            .contentShape(Rectangle())
             .offset(x: dragOffset)
-            .simultaneousGesture(expandGesture)
+            // A recognized drag cancels the summary/control buttons' taps.
+            .highPriorityGesture(expandGesture)
+            .onChange(of: isDragging) { active in
+                if !active {
+                    dragAxis = nil
+                    if !isSwitchingTrack {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                            dragOffset = 0
+                        }
+                    }
+                }
+            }
     }
 
     @ViewBuilder
@@ -1479,20 +1514,28 @@ struct IOSMiniPlayerBar: View {
 
     private var expandGesture: some Gesture {
         DragGesture(minimumDistance: 8)
+            .updating($isDragging) { _, active, _ in
+                active = true
+            }
             .onChanged { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
-                guard swipeTracksEnabled, !player.isFMMode, !isSwitchingTrack,
-                      abs(dx) > abs(dy) * 1.2 else { return }
+                // Lock intent once; a horizontal swipe must never become an
+                // upward expansion when the finger curves before release.
+                if dragAxis == nil {
+                    dragAxis = abs(dx) >= abs(dy) ? .horizontal : .vertical
+                }
+                guard dragAxis == .horizontal, swipeTracksEnabled,
+                      !player.isFMMode, !isSwitchingTrack else { return }
                 dragOffset = dx
             }
             .onEnded { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
-                let horizontal = abs(dx) > abs(dy) * 1.15
-                // 横向滑动只用来切歌，绝不触发展开；之前斜着滑一点会被判成上滑，
-                // 于是出现了“滑一下就展开去下一首”的怪异行为。
-                if horizontal {
+                let axis = dragAxis ?? (abs(dx) >= abs(dy) ? .horizontal : .vertical)
+                defer { dragAxis = nil }
+                guard !isSwitchingTrack else { return }
+                if axis == .horizontal {
                     if swipeTracksEnabled,
                        !player.isFMMode,
                        abs(dx) > 52 || abs(value.predictedEndTranslation.width) > 140 {
@@ -1521,7 +1564,7 @@ struct IOSMiniPlayerBar: View {
     private func commitSwipe(direction: CGFloat) {
         guard !isSwitchingTrack else { return }
         isSwitchingTrack = true
-        let fly: CGFloat = direction * 440
+        let fly: CGFloat = -direction * 440
         withAnimation(.easeIn(duration: 0.2)) {
             dragOffset = fly
         }

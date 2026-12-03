@@ -82,7 +82,11 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        ScrollView {
+        settingsPresentation
+    }
+
+    private var settingsContent: AnyView {
+        AnyView(ScrollView {
             VStack(alignment: .leading, spacing: 14) {
 #if os(iOS)
             settingsNavigator
@@ -730,7 +734,11 @@ struct SettingsView: View {
                 detail: "动态封面：\(settings.lockScreenImmersiveArtwork ? "开" : "关")，自动播放：\(settings.lockScreenAnimatedArtworkAutoPlay ? "开" : "关")"
             )
             updateCacheSize()
-        }
+        })
+    }
+
+    private var settingsFilePresentation: AnyView {
+        AnyView(settingsContent
         .fileExporter(
             isPresented: $isExportingBackup,
             document: exportDocument,
@@ -789,6 +797,11 @@ struct SettingsView: View {
             }
         }
 #endif
+        )
+    }
+
+    private var settingsPresentation: AnyView {
+        AnyView(settingsFilePresentation
         .navigationTitle("设置")
 #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -836,6 +849,7 @@ struct SettingsView: View {
             Task { await backgroundStore.importDarkSelection() }
         }
 #endif
+        )
     }
 
     private func wallpaperPicker(
@@ -922,13 +936,13 @@ struct SettingsView: View {
         }
     }
 
-    @ViewBuilder
     private func settingsGroup<Content: View>(
         _ title: String,
         @ViewBuilder content: () -> Content
-    ) -> some View {
+    ) -> AnyView {
+        guard isSettingsGroupVisible(title) else { return AnyView(EmptyView()) }
         let isExpanded = expandedSettings.contains(title) || !settingsQuery.isEmpty
-        if isSettingsGroupVisible(title) {
+        return AnyView(
             VStack(alignment: .leading, spacing: 0) {
                 Button {
                     guard settingsQuery.isEmpty else { return }
@@ -985,7 +999,7 @@ struct SettingsView: View {
                     .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.8)
             }
             .shadow(color: .black.opacity(0.04), radius: 10, y: 4)
-        }
+        )
     }
 
     private var settingsCardFill: Color {

@@ -721,16 +721,31 @@ struct MyProfileView: View {
         VStack(alignment: .leading, spacing: 14) {
             MouGlassCard(cornerRadius: 26, padding: 18) {
                 VStack(spacing: 10) {
-                    CachedAsyncImage(url: account.profile?.avatarUrl?.resizedImageURL(384)) {
-                        Image(systemName: "person.crop.circle.fill")
-                            .resizable().scaledToFit().foregroundStyle(.secondary)
+                    HStack(alignment: .center, spacing: 18) {
+                        VStack(spacing: 22) {
+                            profileCount("关注", account.profile?.follows ?? 0)
+                            profileCount("歌单", account.userPlaylists.count)
+                        }
+                        .frame(maxWidth: .infinity)
+
+                        CachedAsyncImage(url: account.profile?.avatarUrl?.resizedImageURL(384)) {
+                            Image(systemName: "person.crop.circle.fill")
+                                .resizable().scaledToFit().foregroundStyle(.secondary)
+                        }
+                        .frame(width: 100, height: 100)
+                        .clipShape(Circle())
+                        .overlay(Circle().strokeBorder(.white.opacity(0.65), lineWidth: 3))
+                        .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
+                        .contentShape(Circle())
+                        .onTapGesture { previewAvatar() }
+
+                        VStack(spacing: 22) {
+                            profileCount("粉丝", account.profile?.followeds ?? 0)
+                            profileCount("听歌", account.profile?.listenSongs ?? 0)
+                        }
+                        .frame(maxWidth: .infinity)
                     }
-                    .frame(width: 92, height: 92)
-                    .clipShape(Circle())
-                    .overlay(Circle().strokeBorder(.white.opacity(0.24), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
-                    .contentShape(Circle())
-                    .onTapGesture { previewAvatar() }
+                    .padding(.vertical, 16)
 
                     HStack(spacing: 6) {
                         Text(account.profile?.nickname ?? "未登录网易云")
@@ -768,14 +783,10 @@ struct MyProfileView: View {
                             .foregroundStyle(.tertiary)
                     }
 
-                    profileStatRow(platformStats(
-                        level: account.profile?.level ?? 0,
-                        playlists: account.userPlaylists.count,
-                        hearts: account.likedTrackIDs.count,
-                        listens: account.profile?.listenSongs ?? 0,
-                        follows: account.profile?.follows ?? 0,
-                        fans: account.profile?.followeds ?? 0
-                    ))
+                    Label("\(account.likedTrackIDs.count) 首红心歌曲", systemImage: "heart.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.accent)
+                        .padding(.vertical, 6)
 
                     NavigationLink(value: Destination.accountSync) {
                         Label(account.isLoggedIn ? "账号与同步" : "登录网易云",
@@ -793,12 +804,21 @@ struct MyProfileView: View {
             if account.isLoggedIn {
                 let favorites = account.userPlaylists.filter(\.isLikedSongsList)
                 playlistSectionCard {
-                    VStack(alignment: .leading, spacing: 18) {
-                        playlistGroup("我喜欢的音乐", favorites)
-                        playlistGroup("收藏的歌单", Array(account.subscribedPlaylists.prefix(8)))
-                        playlistGroup("我创建的歌单", Array(account.createdPlaylists.prefix(8)))
-                    }
+                    playlistGroup("我喜欢的音乐", favorites)
                 }
+                playlistSectionCard {
+                    playlistGroup("我创建的歌单", Array(account.createdPlaylists.prefix(8)))
+                }
+                playlistSectionCard {
+                    playlistGroup("收藏的歌单", Array(account.subscribedPlaylists.prefix(8)))
+                }
+                NavigationLink(value: Destination.accountSync) {
+                    Label("查看全部歌单与账号", systemImage: "chevron.right")
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.plain)
             }
         }
         .task {
@@ -1164,6 +1184,18 @@ struct MyProfileView: View {
     private func previewAvatar(urlString: String?, title: String?) {
         guard let urlString, let url = urlString.resizedImageURL(1024) else { return }
         previewImage = PreviewImage(url: url, title: title)
+    }
+
+    private func profileCount(_ title: String, _ value: Int) -> some View {
+        VStack(spacing: 4) {
+            Text("\(value)")
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
 
     private func profileStatRow(_ items: [ProfileStat]) -> some View {

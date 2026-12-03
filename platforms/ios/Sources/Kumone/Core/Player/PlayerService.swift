@@ -645,7 +645,7 @@ final class PlayerService: ObservableObject {
     /// 让歌词时钟以 position 为新锚点，并立即刷新一次当前行。
     private func syncLyrics(at position: TimeInterval) {
         lyricClock.reanchor(to: position, rate: lyricClockRate)
-        updateLyricsCursor(at: position)
+        updateLyricsCursor(at: lyricReferenceTime)
     }
 
     private func beginLyricSeek(to seconds: TimeInterval, timeout: TimeInterval = 5) {
@@ -686,7 +686,7 @@ final class PlayerService: ObservableObject {
         let drift = abs(lyricClock.position(duration: duration) - seconds)
         guard force || drift > 0.15 else { return }
         lyricClock.reanchor(to: seconds, rate: lyricClockRate)
-        updateLyricsCursor(at: seconds)
+        updateLyricsCursor(at: lyricReferenceTime)
     }
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
@@ -847,13 +847,15 @@ final class PlayerService: ObservableObject {
 
         timeObserver = engine.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.1, preferredTimescale: 600), queue: .main
-        ) { [weak self] time in
+        ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.sleepTimer.fireIfDue()
                 self.updateListeningTime()
                 guard !self.isScrubbing else { return }
-                let seconds = time.seconds
+                // 回调可能在主队列排队；用执行时的媒体时间重新锚定，
+                // 避免把旧采样误当成当前时间，导致逐字高亮持续落后。
+                let seconds = self.engine.currentTime().seconds
                 guard seconds.isFinite else { return }
                 // 歌词时钟（Coda 原理）：引擎采样只用来重锚，
                 // seek 未到位前锚在目标时间，续播窗口内锚在恢复位置。
@@ -868,7 +870,7 @@ final class PlayerService: ObservableObject {
                 if self.isRestoringSeek { lyricSample = self.progress }
                 self.lyricClock.reanchor(to: lyricSample,
                                          rate: self.lyricClockRate)
-                self.updateLyricsCursor(at: self.lyricClock.position(duration: self.duration))
+                self.updateLyricsCursor(at: self.lyricReferenceTime)
 
                 // Self-healing: once no fade is running, the audible state must match what the UI says
                 // (an interrupted fade used to leave the song playing after "pause", or silent after play).
@@ -1336,7 +1338,7 @@ final class PlayerService: ObservableObject {
                         let landed = self.engine.currentTime().seconds
                         let resolved = (landed.isFinite && abs(landed - target) <= 3) ? landed : target
                         self.lyricClock.reanchor(to: resolved, rate: self.lyricClockRate)
-                        self.updateLyricsCursor(at: resolved)
+                        self.updateLyricsCursor(at: self.lyricReferenceTime)
                         if abs(resolved - target) <= 1.0 { self.clearPendingLyricSeek() }
                     }
                     self.scheduleLyricResync()
@@ -2937,7 +2939,7 @@ final class PlayerService: ObservableObject {
             return
         }
         lyrics = ParsedLyrics()
-        updateLyricsCursor(at: progress)
+        updateLyricsCursor(at: lyricReferenceTime)
         return
 #else
 
@@ -2996,7 +2998,7 @@ final class PlayerService: ObservableObject {
         // A completed lookup should render an empty state instead of leaving
         // the lyric panel in an infinite loading spinner.
         lyrics = ParsedLyrics()
-        updateLyricsCursor(at: progress)
+        updateLyricsCursor(at: lyricReferenceTime)
     }
 
     // MARK: - Scrobble

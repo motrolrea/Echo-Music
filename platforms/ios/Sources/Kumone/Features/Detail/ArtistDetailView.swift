@@ -32,8 +32,6 @@ struct ArtistDetailView: View {
                 if let artist {
                     if isCompact {
                         compactHeader(artist)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 12)
                     } else {
                         regularHeader(artist)
                             .padding(.horizontal, Theme.Layout.contentInset)
@@ -164,17 +162,13 @@ struct ArtistDetailView: View {
     // MARK: - Compact Header
 
     private func compactHeader(_ artist: ArtistSummary) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 14) {
-                CachedAsyncImage(url: artist.picUrl?.resizedImageURL(384))
-                    .frame(width: 100, height: 100)
-                    .clipShape(Circle())
-                    .overlay(Circle().strokeBorder(.white.opacity(0.22), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
-                    .contentShape(Circle())
-                    .onTapGesture { openAvatar(artist) }
-
-                VStack(alignment: .leading, spacing: 5) {
+        VStack(spacing: 0) {
+            Color.clear
+                .frame(height: 210)
+                .contentShape(Rectangle())
+                .onTapGesture { openAvatar(artist) }
+            VStack(spacing: 14) {
+                VStack(spacing: 5) {
                     Text(artist.name)
                         .font(.system(size: 18, weight: .bold))
                         .lineLimit(2)
@@ -220,9 +214,22 @@ struct ArtistDetailView: View {
                 }
             }
         }
-        .padding(16)
-        .background { artistHeroBackground(artist, cornerRadius: 24) }
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .padding(.horizontal, 24)
+        .padding(.bottom, 24)
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
+        .background {
+            GeometryReader { geometry in
+                CachedAsyncImage(url: artist.picUrl?.resizedImageURL(1024))
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .clipped()
+                    .overlay {
+                        LinearGradient(colors: [.black.opacity(0.05), .black.opacity(0.15), .black.opacity(0.85)],
+                                       startPoint: .top, endPoint: .bottom)
+                    }
+            }
+        }
+        .clipped()
     }
 
     /// 官方歌手页那种「封面铺底 + 毛玻璃压暗」的头部。

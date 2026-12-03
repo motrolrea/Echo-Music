@@ -102,13 +102,25 @@ struct PlaylistDetailView: View {
                 if let detail = model.detail {
                     if isCompact {
                         compactHeader(detail)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 12)
                     } else {
                         regularHeader(detail)
                             .padding(.horizontal, Theme.Layout.contentInset)
                             .padding(.top, 16)
                     }
+
+                    VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "music.note.list")
+                            .foregroundStyle(Theme.accent)
+                        Text("歌曲")
+                            .font(.headline)
+                        Text("\(model.filteredTracks.count)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, isCompact ? 20 : Theme.Layout.contentInset)
+                    .padding(.top, 8)
 
                     TrackListView(
                         tracks: model.filteredTracks,
@@ -119,6 +131,14 @@ struct PlaylistDetailView: View {
                         onRemoved: { model.remove($0) }
                     )
                     .padding(.horizontal, isCompact ? 6 : Theme.Layout.contentInset - 10)
+                    }
+                    .padding(.vertical, isCompact ? 16 : 0)
+                    .background {
+                        if isCompact {
+                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                .fill(.background)
+                        }
+                    }
 
                     if model.isLoadingMore {
                         HStack {
@@ -160,7 +180,7 @@ struct PlaylistDetailView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 14) {
                 CachedAsyncImage(url: detail.coverImgUrl?.resizedImageURL(384))
-                    .frame(width: 120, height: 120)
+                    .frame(width: 128, height: 128)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous)
                         .strokeBorder(.white.opacity(0.16), lineWidth: 1))
@@ -170,8 +190,9 @@ struct PlaylistDetailView: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text(isLikedList ? String(localized: "我喜欢的音乐") : detail.name)
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 21, weight: .bold))
                         .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     if let creator = detail.creator, !isLikedList {
                         HStack(spacing: 6) {
@@ -274,9 +295,21 @@ struct PlaylistDetailView: View {
                 }
             }
         }
-        .padding(16)
-        .background { playlistHeroBackground(detail, cornerRadius: 24) }
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .padding(.horizontal, 20)
+        .padding(.top, 28)
+        .padding(.bottom, 24)
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
+        .background {
+            GeometryReader { geometry in
+                CachedAsyncImage(url: detail.coverImgUrl?.resizedImageURL(768))
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .blur(radius: 28)
+                    .overlay(Color.black.opacity(0.55))
+                    .clipped()
+            }
+        }
+        .clipped()
     }
 
     /// 歌单页头部铺一层封面模糊底，接近官方那种「封面主导」的观感。

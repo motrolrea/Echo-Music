@@ -173,6 +173,9 @@ final class AccountStore: ObservableObject {
         if let refreshed = try? await NeteaseAPI.userAccount() {
             profile = refreshed
         }
+        if let uid = profile?.userId {
+            await dailySignInIfNeeded(uid: uid)
+        }
         await refreshLibrary()
         if let uid = profile?.userId {
             await ListeningSyncStore.shared.refreshRemoteRecords(uid: uid)
