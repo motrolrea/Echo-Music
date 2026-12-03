@@ -2844,7 +2844,7 @@ final class PlayerService: ObservableObject {
                         // when repeated text anchors establish a stable shift.
                         if let native = try? await LXCatalogService.nativeLyrics(for: track) {
                             let reference = LyricsParser.parseLX(lyric: native.lyric)
-                            parsed = LyricsParser.alignVerbatim(parsed, to: reference) ?? reference
+                            parsed = LyricsParser.alignVerbatim(parsed, to: reference) ?? ParsedLyrics()
                         } else {
                             parsed = ParsedLyrics()
                         }
