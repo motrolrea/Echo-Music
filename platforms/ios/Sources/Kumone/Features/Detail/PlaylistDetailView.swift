@@ -196,13 +196,12 @@ struct PlaylistDetailView: View {
 
     private func compactHeader(_ detail: PlaylistDetail) -> some View {
         VStack(spacing: 18) {
-            CachedAsyncImage(url: detail.coverImgUrl?.resizedImageURL(512))
-                .frame(width: 220, height: 220)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
-                .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
-                .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
-                .onTapGesture { openCover(detail) }
-                .padding(.top, 24)
+            DetailRecordWall(
+                coverURL: detail.coverImgUrl?.resizedImageURL(512),
+                artworkURLs: DetailRecordWall.artworkURLs(model.tracks.map { $0.album.picUrl }),
+                onOpenCover: { openCover(detail) }
+            )
+            .padding(.top, 12)
 
             VStack(spacing: 18) {
                 VStack(spacing: 8) {
@@ -337,15 +336,12 @@ struct PlaylistDetailView: View {
     }
 
     private func regularHeader(_ detail: PlaylistDetail) -> some View {
-        HStack(alignment: .bottom, spacing: 24) {
-            CachedAsyncImage(url: detail.coverImgUrl?.resizedImageURL(512))
-                .frame(width: 200, height: 200)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous)
-                    .strokeBorder(.white.opacity(0.16), lineWidth: 1))
-                .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
-                .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
-                .onTapGesture { openCover(detail) }
+        VStack(alignment: .leading, spacing: 24) {
+            DetailRecordWall(
+                coverURL: detail.coverImgUrl?.resizedImageURL(512),
+                artworkURLs: DetailRecordWall.artworkURLs(model.tracks.map { $0.album.picUrl }),
+                onOpenCover: { openCover(detail) }
+            )
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(isLikedList ? String(localized: "我喜欢的音乐") : String(localized: "歌单"))
@@ -555,6 +551,77 @@ struct PlaylistDetailView: View {
         }
         .padding(.horizontal, isCompact ? 16 : Theme.Layout.contentInset)
         .padding(.top, 16)
+    }
+}
+
+struct DetailRecordWall: View {
+    let coverURL: URL?
+    let artworkURLs: [URL]
+    var onOpenCover: (() -> Void)? = nil
+
+    static func artworkURLs(_ values: [String?]) -> [URL] {
+        var seen = Set<String>()
+        return values.compactMap { value -> URL? in
+            guard let value, !value.isEmpty, seen.insert(value).inserted else { return nil }
+            return value.resizedImageURL(512)
+        }.prefix(4).map { $0 }
+    }
+
+    private var sideURLs: [URL] {
+        Array(artworkURLs.filter { $0 != coverURL }.prefix(4))
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let size = min(230, geometry.size.width * 0.48)
+            ZStack {
+                ForEach(Array(sideURLs.enumerated()), id: \.offset) { index, url in
+                    sideCover(url, index: index, size: size)
+                }
+                mainCover(size: size)
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+        }
+        .frame(height: 300)
+        .clipped()
+    }
+
+    private func sideCover(_ url: URL, index: Int, size: CGFloat) -> some View {
+        let direction: CGFloat = index.isMultiple(of: 2) ? -1 : 1
+        let outer = index >= 2
+        return CachedAsyncImage(url: url)
+            .frame(width: size * 0.88, height: size * 0.88)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.2), lineWidth: 1))
+            .shadow(color: .black.opacity(0.35), radius: 14, y: 12)
+            .rotationEffect(.degrees(Double(direction) * (outer ? 23 : 12)))
+            .offset(x: direction * size * (outer ? 0.9 : 0.52), y: outer ? 28 : 12)
+            .zIndex(outer ? 0 : 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private func mainCover(size: CGFloat) -> some View {
+        Group {
+            if let onOpenCover {
+                Button(action: onOpenCover) {
+                    cover(size: size)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("查看封面")
+            } else {
+                cover(size: size)
+            }
+        }
+        .zIndex(2)
+    }
+
+    private func cover(size: CGFloat) -> some View {
+        CachedAsyncImage(url: coverURL ?? artworkURLs.first)
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.35), lineWidth: 1))
+            .shadow(color: .black.opacity(0.4), radius: 22, y: 16)
     }
 }
 

@@ -81,13 +81,13 @@ struct LXPlaylistDetailView: View {
     }
 
     private func detailBody(_ detail: LXPlaylistDetail, availableWidth: CGFloat) -> some View {
-        let coverSize = min(142, max(80, (availableWidth - Theme.Layout.contentInset * 2) * 0.38))
         return LazyVStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 20) {
+            DetailRecordWall(
+                coverURL: detail.coverURL?.resizedImageURL(512),
+                artworkURLs: DetailRecordWall.artworkURLs(detail.tracks.map { $0.album.picUrl })
+            )
             HStack(alignment: .top, spacing: 16) {
-                CachedAsyncImage(url: detail.coverURL?.resizedImageURL(512))
-                    .frame(width: coverSize, height: coverSize)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text(detail.name)

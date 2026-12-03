@@ -503,14 +503,8 @@ struct MyProfileView: View {
     private var moumusicIdentityCard: some View {
         MouGlassCard(cornerRadius: 28) {
             ZStack {
-                if let local = appearance.cardBackground, !appearance.cardBackgroundHidden {
-                    ProfileCardBackgroundView(image: local, zoom: appearance.cardZoom,
-                                              x: appearance.cardOffsetX, y: appearance.cardOffsetY, blur: appearance.cardBlur)
-                        .frame(maxWidth: .infinity, minHeight: 180, maxHeight: 260)
-                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                        .overlay(Color.black.opacity(0.26))
-                        .allowsHitTesting(false)
-                } else if !appearance.cardBackgroundHidden, let background = moumusicServer.profile?.backgroundURL,
+                if appearance.cardBackground == nil, !appearance.cardBackgroundHidden,
+                   let background = moumusicServer.profile?.backgroundURL,
                    let url = URL(string: background), !background.isEmpty {
                     AsyncImage(url: url) { phase in
                         if case .success(let image) = phase {
@@ -552,7 +546,7 @@ struct MyProfileView: View {
                             .lineLimit(1)
                         Text("个人 ID：\(moumusicServer.displayID)")
                             .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
+                            .profileCardForeground(.secondary)
                             .lineLimit(1)
                     }
                     Spacer()
@@ -568,7 +562,7 @@ struct MyProfileView: View {
                     .accessibilityLabel("编辑个人资料")
                     Image(systemName: moumusicServer.isAdmin ? "checkmark.seal.fill" : "person.crop.circle.badge.checkmark")
                         .font(.title2)
-                        .foregroundStyle(moumusicServer.isAdmin ? .orange : Theme.accent)
+                        .profileCardForeground(moumusicServer.isAdmin ? .orange : Theme.accent)
                 }
 
                 Divider()
@@ -578,7 +572,7 @@ struct MyProfileView: View {
                     Spacer()
                     Text(moumusicServer.statusText)
                         .font(.caption)
-                        .foregroundStyle(moumusicServer.config == nil ? .secondary : Theme.accent)
+                        .profileCardForeground(moumusicServer.config == nil ? .secondary : Theme.accent)
                         .lineLimit(1)
                 }
 
@@ -596,7 +590,7 @@ struct MyProfileView: View {
                         }
                     }
                     .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                    .profileCardForeground(.secondary)
                     .textSelection(.enabled)
                 }
 
@@ -614,19 +608,19 @@ struct MyProfileView: View {
                     } label: {
                         Label("管理用户资料与 ID", systemImage: "person.2.badge.gearshape")
                     }
-                    .foregroundStyle(Theme.accent)
+                    .profileCardForeground(Theme.accent)
                 } else {
                     Button("管理员登录") {
                         showMoumusicAdminLogin = true
                     }
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.accent)
+                    .profileCardForeground(Theme.accent)
                 }
                 }
                 .padding(.bottom, 32)
             }
+            .editableProfileCardBackground("moumusic", cornerRadius: 22)
         }
-        .editableProfileCardBackground("moumusic", rendersBackground: false, cornerRadius: 28)
     }
 
     private var aggregateSections: some View {
@@ -769,7 +763,7 @@ struct MyProfileView: View {
                         if let level = account.profile?.level, level > 0 {
                             Text("Lv.\(level)")
                                 .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(Theme.accent)
+                                .profileCardForeground(Theme.accent)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
                                 .background(Theme.accent.opacity(0.14), in: Capsule())
@@ -777,17 +771,17 @@ struct MyProfileView: View {
                     }
 
                     if account.profile?.hasActiveVIP == true {
-                        PlatformMembershipBadge(title: account.vipLabel ?? "黑胶 VIP")
+                        ProfileCardMembershipBadge(title: account.vipLabel ?? "黑胶 VIP")
                     } else {
                         Text(account.isLoggedIn ? (account.vipLabel ?? "非会员") : "登录后同步歌单和收藏")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .profileCardForeground(.secondary)
                     }
 
                     if let signature = account.profile?.signature, !signature.isEmpty {
                         Text(signature)
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .profileCardForeground(.secondary)
                             .multilineTextAlignment(.center)
                             .lineLimit(3)
                     }
@@ -795,7 +789,7 @@ struct MyProfileView: View {
                     if let uid = account.profile?.userId {
                         Text("网易云音乐 · uid \(uid)")
                             .font(.caption2)
-                            .foregroundStyle(.tertiary)
+                            .profileCardForeground(.tertiary)
                     }
 
                     HStack(spacing: 12) {
@@ -803,7 +797,7 @@ struct MyProfileView: View {
                             Label("\(account.likedTrackIDs.count) 首红心歌曲", systemImage: "heart.fill")
                         }
                         .font(.caption)
-                        .foregroundStyle(Theme.accent)
+                        .profileCardForeground(Theme.accent)
                         .padding(.vertical, 6)
 
                         NavigationLink(value: Destination.accountSync) {
@@ -872,11 +866,11 @@ struct MyProfileView: View {
                     Text(loggedIn ? (name ?? title) : "未登录\(title)")
                         .font(.title3.weight(.bold))
                         .lineLimit(1)
-                    if loggedIn, vip { PlatformMembershipBadge(title: "豪华绿钻") }
+                    if loggedIn, vip { ProfileCardMembershipBadge(title: "豪华绿钻") }
                 }
                 Text(loggedIn ? (vip ? "会员" : "非会员") : "登录后同步这个平台的歌单")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .profileCardForeground(.secondary)
 
                 if loggedIn, !stats.isEmpty {
                     if brand == "BrandQQ" || brand == "BrandKugou" {
@@ -921,7 +915,7 @@ struct MyProfileView: View {
                             .lineLimit(1)
                         Text(migu.isLoggedIn ? "账号会话已保存" : "登录后可保存咪咕账号会话")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .profileCardForeground(.secondary)
                     }
                     Spacer(minLength: 8)
                     Button {
@@ -929,20 +923,22 @@ struct MyProfileView: View {
                     } label: {
                         Image(systemName: migu.isLoggedIn ? "arrow.clockwise" : "person.badge.plus")
                             .font(.title3)
-                            .foregroundStyle(migu.isLoggedIn ? .green : Theme.accent)
+                            .profileCardForeground(migu.isLoggedIn ? .green : Theme.accent)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(migu.isLoggedIn ? "重新登录咪咕音乐" : "登录咪咕音乐")
                 }
                 Text("咪咕音乐使用公开曲库搜索与播放；登录只保存账号会话，歌单同步暂未开放。")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .profileCardForeground(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if migu.isLoggedIn {
                     Button(role: .destructive) {
                         migu.signOut()
                     } label: {
-                        Text("退出咪咕登录").frame(maxWidth: .infinity, minHeight: 40)
+                        Text("退出咪咕登录")
+                            .profileCardForeground(Color.red)
+                            .frame(maxWidth: .infinity, minHeight: 40)
                     }
                     .buttonStyle(.bordered)
                 }
@@ -973,12 +969,12 @@ struct MyProfileView: View {
                                 .font(.headline)
                                 .lineLimit(1)
                             if bilibili.isLoggedIn, let title = bilibili.membershipTitle {
-                                PlatformMembershipBadge(title: title)
+                                ProfileCardMembershipBadge(title: title)
                             }
                             if bilibili.isLoggedIn, bilibili.level > 0 {
                                 Text("Lv.\(bilibili.level)")
                                     .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(Theme.accent)
+                                    .profileCardForeground(Theme.accent)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
                                     .background(Theme.accent.opacity(0.14), in: Capsule())
@@ -987,11 +983,11 @@ struct MyProfileView: View {
                         if !bilibili.isLoggedIn {
                             Text("登录后同步账号资料")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .profileCardForeground(.secondary)
                         } else if bilibili.membershipTitle == nil {
                             Text("非会员")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .profileCardForeground(.secondary)
                         }
                     }
                     Spacer()
@@ -1000,7 +996,7 @@ struct MyProfileView: View {
                     } label: {
                         Image(systemName: bilibili.isLoggedIn ? "person.crop.circle" : "person.badge.plus")
                             .font(.title3)
-                            .foregroundStyle(bilibili.isLoggedIn ? .green : Theme.accent)
+                            .profileCardForeground(bilibili.isLoggedIn ? .green : Theme.accent)
                     }
                     .buttonStyle(.plain)
                 }
@@ -1222,7 +1218,7 @@ struct MyProfileView: View {
                 .minimumScaleFactor(0.7)
             Text(title)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .profileCardForeground(.secondary)
         }
     }
 
@@ -1242,7 +1238,7 @@ struct MyProfileView: View {
                 .minimumScaleFactor(0.7)
             Text(title)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .profileCardForeground(.secondary)
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1847,12 +1843,14 @@ private struct MoumusicProfileEditorView: View {
                     PhotosPicker(selection: $cardItem, matching: .images) {
                         Label(appearance.cardBackground == nil ? "从相册选择图片" : "更换图片", systemImage: "photo.on.rectangle")
                     }
-                    if let local = appearance.cardBackground {
-                        ProfileCardBackgroundView(image: local, zoom: appearance.cardZoom,
-                                                  x: appearance.cardOffsetX, y: appearance.cardOffsetY, blur: appearance.cardBlur)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 150)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    if appearance.cardBackground != nil {
+                        VStack(spacing: 8) {
+                            Text(nickname.isEmpty ? "Echo Music 用户" : nickname).font(.headline)
+                            Text("个人 ID：\(server.displayID)").font(.caption).profileCardForeground(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 150)
+                        .editableProfileCardBackground("moumusic", cornerRadius: 16, showsEditor: false)
                         positionSlider("缩放", value: $appearance.cardZoom, range: 1...3)
                         positionSlider("水平位置", value: $appearance.cardOffsetX, range: -1...1)
                         positionSlider("垂直位置", value: $appearance.cardOffsetY, range: -1...1)

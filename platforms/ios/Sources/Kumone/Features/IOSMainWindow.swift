@@ -398,6 +398,21 @@ public struct IOSMainWindow: View {
                         .padding(.horizontal, 18)
                         .padding(.vertical, 12)
 
+                    padSidebarSection("本地收藏") {
+                        padSidebarLink(title: "本地收藏", icon: "heart.text.square",
+                                       active: false) {
+                            openPadPlaylist(PadPlaylistItem(id: "local-favorites", name: "本地收藏",
+                                                           destination: .collections))
+                        }
+                        Text("\(favorites.tracks.count) 首歌曲 · \(favoritePlaylists.count) 个收藏歌单")
+                            .font(.caption2)
+                            .foregroundStyle(PadSidebarPalette.secondaryText)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 22)
+                            .padding(.bottom, 6)
+                    }
+
                     padSidebarSection("歌单") {
                         padSidebarLink(title: "所有歌单", icon: "music.note.list",
                                        active: !padShelfActive && selectedTab == .playlists) {

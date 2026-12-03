@@ -722,52 +722,56 @@ struct LyricSyllable: Hashable, Sendable { let text: String; let startTime: Time
 import CoreText
 import SwiftUI
 
-/// Cached strips of the original Core Text layout preserve shaping, wrapping,
-/// emoji and ruby. Only compositing changes at playback cadence; no retypesetting.
+/// One Core Text frame supplies both the dim ink and the timed overlay.
+/// Syllable clips use that frame's UTF-16 caret positions, including wrapped runs.
 @MainActor
 struct KaraokeGlyphRenderer {
-    struct Tile {
-        let image: CGImage
-        let rect: CGRect
-        let timings: [LyricTimingTextAttribute]
+    private struct Syllable {
+        let range: NSRange
+        let start: TimeInterval
+        let end: TimeInterval
     }
-    private var tiles: [Tile] = []
-    private var cachedBounds: CGRect = .null
+    private struct Fragment {
+        let rect: CGRect
+        let rightToLeft: Bool
+        let syllable: Int
+        let advance: CGFloat
+    }
     private var attributed: NSAttributedString?
-    private var timing: [LyricTimingTextAttribute] = []
-    private var ranges: [NSRange] = []
-    private var size: CGFloat = 0
-    private var untimedReveal: Double = 1
+    private var syllables: [Syllable] = []
+    private var fragments: [Fragment] = []
+    private var advances: [CGFloat] = []
+    private var cachedBounds: CGRect = .null
+    private var image: CGImage?
+    private var imageRect: CGRect = .zero
 
     mutating func update(line: LyricLine, words: [LyricWord], segments: [RubySegment],
                          style: RubyAttributedString.Style) {
         attributed = RubyAttributedString.make(segments, style: style)
-        size = style.size
         cachedBounds = .null
-        tiles = []
-        untimedReveal = words.isEmpty ? 1 : 0
+        image = nil
+        syllables = []
         let joined = words.map(\.text).joined()
-        let source = TimedLyricTextBuilder.attributes(from: words.map {
-            LyricSyllable(text: $0.text, startTime: $0.start, endTime: $0.end)
-        })
-        let leading = joined.count - joined.drop(while: \.isWhitespace).count
+        let leading = String(joined.prefix(while: \.isWhitespace)).utf16.count
+        let offset: Int
         if joined == line.text {
-            timing = source
+            offset = 0
         } else if joined.trimmingCharacters(in: .whitespacesAndNewlines) == line.text {
-            timing = Array(source.dropFirst(leading).prefix(line.text.count))
+            offset = leading
         } else {
-            timing = [] // Unmatched source must never illuminate unrelated characters.
+            return // Preserve readable text when a provider's timed text does not match.
         }
-        ranges = []
-        var location = 0
-        for segment in segments {
-            // Keep a ruby annotation and its base together to avoid tearing readings.
-            let pieces = segment.ruby == nil ? segment.text.map(String.init) : [segment.text]
-            for piece in pieces {
-                let length = (piece as NSString).length
-                ranges.append(NSRange(location: location, length: length))
-                location += length
+        guard attributed?.string == line.text else { return }
+        var cursor = 0
+        let visible = NSRange(location: offset, length: line.text.utf16.count)
+        for word in words {
+            let length = word.text.utf16.count
+            let range = NSIntersectionRange(NSRange(location: cursor, length: length), visible)
+            if range.length > 0, word.start.isFinite, word.end.isFinite {
+                syllables.append(Syllable(range: NSRange(location: range.location - offset, length: range.length),
+                                          start: word.start, end: max(word.start, word.end)))
             }
+            cursor += length
         }
     }
 
@@ -775,110 +779,100 @@ struct KaraokeGlyphRenderer {
         guard let attributed, bounds.width > 0, bounds.height > 0 else { return }
         if cachedBounds != bounds {
             cachedBounds = bounds
-            tiles = makeTiles(attributed, bounds: bounds)
+            makeLayout(attributed, bounds: bounds)
         }
-        guard !tiles.isEmpty else {
-            context.saveGState()
-            context.setAlpha(untimedReveal == 1 ? 1 : 0.28)
+        guard let image else {
             RubyAttributedString.draw(attributed, in: bounds, context: context)
-            context.restoreGState()
             return
         }
-        let reduced = Platform.isReduceMotionEnabled
-        for tile in tiles {
-            let states = tile.timings.map { KaraokeGlyphVisualState.state(timing: $0, at: time) }
-            let progress = states.isEmpty ? untimedReveal : states.map(\.reveal).reduce(0, +) / Double(states.count)
-            let lift = reduced ? 0 : (states.map(\.lift).max() ?? 0)
-            let emphasis = reduced ? 0 : (states.map(\.emphasis).max() ?? 0)
-            let glow = reduced ? 0 : (states.map(\.glow).max() ?? 0)
-            context.saveGState()
-            let scale = 1 + CGFloat(emphasis) * 0.075
-            context.translateBy(x: tile.rect.midX, y: tile.rect.midY + CGFloat(lift) * size * 0.065)
-            context.scaleBy(x: scale, y: scale)
-            let rect = CGRect(x: -tile.rect.width / 2, y: -tile.rect.height / 2,
-                              width: tile.rect.width, height: tile.rect.height)
-            context.setAlpha(0.28)
-            context.draw(tile.image, in: rect)
-            if progress > 0 {
-                context.setAlpha(1)
-                // Shadow is applied to the revealed layer, so unsung ink cannot glow.
-                context.setShadow(offset: .zero, blur: size * 0.24,
-                                  color: PlatformColor.white.withAlphaComponent(glow * 0.65).cgColor)
-                context.beginTransparencyLayer(auxiliaryInfo: nil)
-                context.draw(tile.image, in: rect)
-                if progress < 1 {
-                    context.setBlendMode(.destinationIn)
-                    let feather = min(rect.width * 0.45, size * 0.22)
-                    let front = rect.minX - feather + (rect.width + 2 * feather) * progress
-                    let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceGray(),
-                                              colors: [CGColor(gray: 1, alpha: 1), CGColor(gray: 1, alpha: 0)] as CFArray,
-                                              locations: [0, 1])!
-                    context.drawLinearGradient(gradient,
-                        start: CGPoint(x: front - feather, y: 0), end: CGPoint(x: front + feather, y: 0),
-                        options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-                }
-                context.endTransparencyLayer()
-            }
-            context.restoreGState()
+        context.saveGState()
+        context.setAlpha(syllables.isEmpty ? 1 : 0.28)
+        context.draw(image, in: imageRect)
+        context.restoreGState()
+        guard !syllables.isEmpty, time.isFinite else { return }
+        let clips = CGMutablePath()
+        for fragment in fragments {
+            let syllable = syllables[fragment.syllable]
+            let progress: Double
+            if time < syllable.start { progress = 0 }
+            else if time >= syllable.end { progress = 1 }
+            else { progress = (time - syllable.start) / (syllable.end - syllable.start) }
+            let remaining = advances[fragment.syllable] * CGFloat(progress) - fragment.advance
+            let width = min(fragment.rect.width, max(0, remaining))
+            guard width > 0 else { continue }
+            var rect = fragment.rect
+            if fragment.rightToLeft { rect.origin.x = rect.maxX - width }
+            rect.size.width = width
+            clips.addRect(rect)
         }
+        context.saveGState()
+        context.addPath(clips)
+        context.clip()
+        context.draw(image, in: imageRect)
+        context.restoreGState()
     }
 
-    private func makeTiles(_ string: NSAttributedString, bounds: CGRect) -> [Tile] {
+    private mutating func makeLayout(_ string: NSAttributedString, bounds: CGRect) {
+        image = nil
+        fragments = []
+        advances = Array(repeating: 0, count: syllables.count)
         let scale: CGFloat = 2
-        let fitted = RubyAttributedString.fittedSize(string, width: bounds.width)
-        let height = max(bounds.height, ceil(fitted.height))
+        let height = max(bounds.height, ceil(RubyAttributedString.fittedSize(string, width: bounds.width).height))
         let width = bounds.width
         guard width.isFinite, height.isFinite, width < 8192, height < 16384,
               let bitmap = CGContext(data: nil, width: Int(ceil(width * scale)), height: Int(ceil(height * scale)),
                 bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return [] }
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
         bitmap.scaleBy(x: scale, y: scale)
         bitmap.textMatrix = .identity
-        let framesetter = CTFramesetterCreateWithAttributedString(string)
-        let frame = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, 0),
+        let frame = CTFramesetterCreateFrame(CTFramesetterCreateWithAttributedString(string), CFRangeMake(0, 0),
             CGPath(rect: CGRect(x: 0, y: 0, width: width, height: height), transform: nil), nil)
         CTFrameDraw(frame, bitmap)
-        guard let image = bitmap.makeImage() else { return [] }
+        image = bitmap.makeImage()
+        // Use the bitmap's actual pixel size so fractional bounds never stretch the ink.
+        imageRect = CGRect(x: bounds.minX, y: bounds.maxY - height,
+                           width: CGFloat(bitmap.width) / scale, height: CGFloat(bitmap.height) / scale)
         let lines = CTFrameGetLines(frame) as! [CTLine]
         var origins = [CGPoint](repeating: .zero, count: lines.count)
         CTFrameGetLineOrigins(frame, CFRangeMake(0, 0), &origins)
         var characterRanges: [NSRange] = []
-        var offset = 0
+        var cursor = 0
         for character in string.string {
             let length = String(character).utf16.count
-            characterRanges.append(NSRange(location: offset, length: length))
-            offset += length
+            characterRanges.append(NSRange(location: cursor, length: length))
+            cursor += length
         }
-        var result: [Tile] = []
-        var top = height
         for (index, line) in lines.enumerated() {
             let origin = origins[index]
             var descent: CGFloat = 0
             CTLineGetTypographicBounds(line, nil, &descent, nil)
-            let bottom = index == lines.count - 1 ? 0 : max(0, origin.y - descent - 1)
+            let bottom = index == lines.count - 1 ? 0 : origin.y - descent
+            let top = index == 0 ? height : origins[index - 1].y - lineDescent(lines[index - 1])
             let lineRange = CTLineGetStringRange(line)
-            let nsLine = NSRange(location: lineRange.location, length: lineRange.length)
-            for range in ranges {
-                let intersection = NSIntersectionRange(range, nsLine)
-                guard intersection.length > 0 else { continue }
-                let first = CTLineGetOffsetForStringIndex(line, intersection.location, nil) + origin.x
-                let last = CTLineGetOffsetForStringIndex(line, NSMaxRange(intersection), nil) + origin.x
-                let left = max(0, floor(min(first, last) * scale))
-                let right = min(CGFloat(image.width), ceil(max(first, last) * scale))
-                let crop = CGRect(x: left, y: floor((height - top) * scale),
-                                  width: right - left, height: ceil((top - bottom) * scale))
-                guard crop.width > 0, crop.height > 0, let piece = image.cropping(to: crop) else { continue }
-                let indices = characterRanges.indices.filter {
-                    NSIntersectionRange(characterRanges[$0], intersection).length > 0
+            let visible = NSRange(location: lineRange.location, length: lineRange.length)
+            for (syllableIndex, syllable) in syllables.enumerated() {
+                for character in characterRanges {
+                    let range = NSIntersectionRange(NSIntersectionRange(character, syllable.range), visible)
+                    guard range.length > 0 else { continue }
+                    let first = CTLineGetOffsetForStringIndex(line, range.location, nil)
+                    let last = CTLineGetOffsetForStringIndex(line, NSMaxRange(range), nil)
+                    let advance = abs(last - first)
+                    guard advance > 0 else { continue }
+                    let rect = CGRect(x: bounds.minX + origin.x + min(first, last),
+                                      y: bounds.maxY - height + bottom,
+                                      width: advance, height: max(0, top - bottom))
+                    fragments.append(Fragment(rect: rect, rightToLeft: last < first,
+                                              syllable: syllableIndex, advance: advances[syllableIndex]))
+                    advances[syllableIndex] += advance
                 }
-                let times = indices.compactMap { $0 < timing.count ? timing[$0] : nil }
-                result.append(Tile(image: piece,
-                    rect: CGRect(x: bounds.minX + crop.minX / scale, y: bounds.maxY - crop.maxY / scale,
-                                 width: crop.width / scale, height: crop.height / scale), timings: times))
             }
-            top = bottom
         }
-        return result
+    }
+
+    private func lineDescent(_ line: CTLine) -> CGFloat {
+        var descent: CGFloat = 0
+        CTLineGetTypographicBounds(line, nil, &descent, nil)
+        return descent
     }
 }
 
@@ -1030,14 +1024,25 @@ private struct KaraokeLineContent {
         renderer.draw(in: bounds, context: context, at: time)
     }
 
-    /// Skip unchanged frames, while retaining lift continuation and glow tails
-    /// after the last character finishes revealing.
+    func measuredSize(width: CGFloat?) -> CGSize {
+        guard let inputs else { return .zero }
+        let fitted = Self.fittedSize(line: inputs.line, size: inputs.size, weight: inputs.weight,
+                                    alignment: inputs.alignment, rounded: inputs.rounded,
+                                    width: width.map { max(1, $0 - 16) })
+        return CGSize(width: fitted.width + 16, height: fitted.height + 16)
+    }
+
+    /// Compare the actual syllable progress, including backward seeks.
     mutating func wipeHasMoved(at time: TimeInterval) -> Bool {
         guard line != nil, !words.isEmpty else { return false }
-        let quantized = timing.flatMap { timing -> [Int] in
-            let state = KaraokeGlyphVisualState.state(timing: timing, at: time)
-            return [state.reveal, state.lift, state.emphasis, state.glow]
-                .map { Int(($0 * 128).rounded()) }
+        guard time.isFinite else { return false }
+        let quantized = words.map { word -> Int in
+            guard word.start.isFinite, word.end.isFinite else { return 0 }
+            let progress: Double
+            if time < word.start { progress = 0 }
+            else if time >= word.end { progress = 1 }
+            else { progress = (time - word.start) / (word.end - word.start) }
+            return Int((progress * 4096).rounded())
         }
         guard quantized != lastQuantizedAlphas else { return false }
         lastQuantizedAlphas = quantized
@@ -1232,7 +1237,8 @@ final class KaraokeLineView: UIView {
                 stopDisplayLink()
             }
         }
-        // A running display link already redraws whenever the wipe moves.
+        if typesettingChanged { invalidateIntrinsicContentSize() }
+        // Parent updates also carry seeks while this row's display link is stopped.
         if typesettingChanged || playingChanged || !playing { setNeedsDisplay() }
     }
 
@@ -1244,6 +1250,25 @@ final class KaraokeLineView: UIView {
                                                    width: width.map { max(1, $0 - 16) })
         return CGSize(width: fitted.width + 16, height: fitted.height + 16)
     }
+
+    override var intrinsicContentSize: CGSize {
+        content.measuredSize(width: bounds.width > 0 ? bounds.width : nil)
+    }
+
+    override func sizeThatFits(_ size: CGSize) -> CGSize {
+        content.measuredSize(width: size.width > 0 && size.width.isFinite ? size.width : nil)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // iOS 15 does not call UIViewRepresentable.sizeThatFits.
+        if bounds.width != measuredWidth {
+            measuredWidth = bounds.width
+            invalidateIntrinsicContentSize()
+        }
+    }
+
+    private var measuredWidth: CGFloat = 0
 
     override func didMoveToWindow() {
         super.didMoveToWindow()

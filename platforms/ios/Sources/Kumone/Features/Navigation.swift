@@ -227,18 +227,25 @@ struct NeteaseSocialUserView: View {
             VStack(alignment: .leading, spacing: 24) {
                 profileHeader
                 VStack(alignment: .leading, spacing: 16) {
-                    HStack(spacing: 28) {
+                    HStack(spacing: 0) {
                         NavigationLink(value: Destination.neteaseSocial(uid: profile.userId, kind: .follows)) {
-                            Text(socialLabel("关注", count: detail?.follows))
+                            socialStatistic("关注", count: detail?.follows)
                         }
+                        Divider().frame(height: 32)
                         NavigationLink(value: Destination.neteaseSocial(uid: profile.userId, kind: .fans)) {
-                            Text(socialLabel("粉丝", count: detail?.fans))
+                            socialStatistic("粉丝", count: detail?.fans)
                         }
+                        Divider().frame(height: 32)
+                        socialStatistic("累计听歌", count: detail?.listenSongs)
                     }
-                    .font(.headline)
-                    if let count = detail?.listenSongs, count >= 0 { Text("累计听歌 \(count) 首") }
-                    if let count = detail?.playlistCount, count >= 0 { Text("歌单 \(count)") }
-                    if let count = detail?.eventCount, count >= 0 { Text("动态 \(count)") }
+                    .buttonStyle(.plain)
+                    HStack {
+                        Text(socialLabel("歌单", count: detail?.playlistCount))
+                        Spacer()
+                        Text(socialLabel("动态", count: detail?.eventCount))
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
                     if let detailError {
                         Text(detailError).font(.caption).foregroundStyle(.secondary)
                         Button("重试个人资料") { Task { await loadDetail() } }
@@ -270,12 +277,12 @@ struct NeteaseSocialUserView: View {
     }
 
     private var profileHeader: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            CachedAsyncImage(url: (displayedProfile.avatarUrl ?? profile.avatarUrl)?.resizedImageURL(240)) {
+        VStack(spacing: 14) {
+            CachedAsyncImage(url: (displayedProfile.avatarUrl ?? profile.avatarUrl)?.resizedImageURL(320)) {
                 Image(systemName: "person.crop.circle.fill")
                     .resizable().foregroundStyle(.secondary)
             }
-            .frame(width: 88, height: 88)
+            .frame(width: 104, height: 104)
             .clipShape(Circle())
             .overlay(Circle().stroke(.white.opacity(0.8), lineWidth: 3))
             HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -286,13 +293,18 @@ struct NeteaseSocialUserView: View {
             }
             Text("网易云音乐 · uid \(profile.userId)").font(.caption).foregroundStyle(.secondary)
             if let signature = displayedProfile.signature, !signature.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(signature).font(.subheadline)
+                Text(signature)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 116)
-        .padding(.bottom, 20)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 24)
+        .padding(.top, 64)
+        .padding(.bottom, 24)
+        .frame(maxWidth: .infinity)
         .background {
             GeometryReader { geometry in
                 ZStack {
@@ -307,6 +319,15 @@ struct NeteaseSocialUserView: View {
                 }
             }
         }
+    }
+
+    private func socialStatistic(_ title: String, count: Int?) -> some View {
+        VStack(spacing: 5) {
+            Text(count.map { $0 >= 0 ? String($0) : "—" } ?? "—")
+                .font(.title3.bold())
+            Text(title).font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func socialLabel(_ title: String, count: Int?) -> String {

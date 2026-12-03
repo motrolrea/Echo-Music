@@ -80,6 +80,7 @@ struct SettingsView: View {
 #if os(iOS)
             settingsNavigator
 #endif
+            if showsSettingsGroups {
             settingsGroup("音源与音质") {
                 Picker("播放来源", selection: $settings.playbackSourceMode) {
                     ForEach(PlaybackSourceMode.allCases) { mode in
@@ -680,6 +681,7 @@ struct SettingsView: View {
                 }
 #endif
             }
+            }
 #if os(iOS)
             // The floating player bar is rendered above this scroll view.
             // Keep the last settings group reachable instead of letting the
@@ -710,7 +712,7 @@ struct SettingsView: View {
     }
 
     private var settingsFilePresentation: some View {
-        settingsContent
+        AnyView(settingsContent)
         .fileExporter(
             isPresented: $isExportingBackup,
             document: exportDocument,
@@ -771,8 +773,8 @@ struct SettingsView: View {
 #endif
     }
 
-    private var settingsPresentation: some View {
-        settingsFilePresentation
+    private var settingsNavigationPresentation: some View {
+        AnyView(settingsFilePresentation)
         .navigationTitle("设置")
 #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -789,6 +791,10 @@ struct SettingsView: View {
 #endif
             expandedSettings.removeAll()
         }
+    }
+
+    private var settingsSheetPresentation: some View {
+        AnyView(settingsNavigationPresentation)
         .sheet(isPresented: $showEqualizer) {
             EqualizerView()
         }
@@ -804,6 +810,12 @@ struct SettingsView: View {
                 LXSourceManagerView()
             }
         }
+#endif
+    }
+
+    private var settingsPresentation: some View {
+        AnyView(settingsSheetPresentation)
+#if os(iOS)
         .sheet(isPresented: $showDownloads) {
             DownloadsView()
         }
@@ -914,8 +926,15 @@ struct SettingsView: View {
         }
     }
 
-    @ViewBuilder
     private func settingsGroup<Content: View>(
+        _ title: String,
+        @ViewBuilder content: () -> Content
+    ) -> AnyView {
+        AnyView(settingsGroupContent(title, content: content))
+    }
+
+    @ViewBuilder
+    private func settingsGroupContent<Content: View>(
         _ title: String,
         @ViewBuilder content: () -> Content
     ) -> some View {
@@ -1038,7 +1057,7 @@ struct SettingsView: View {
         var groups: [String] {
             switch self {
             case .appearance:
-                return ["界面与颜色", "主题模式", "播放器模式", "壁纸设置", "播放器氛围", "歌词显示", "显示与性能"]
+                return ["界面与颜色", "主题模式", "播放器模式", "壁纸设置", "播放器氛围", "歌词显示", "锁屏设置", "显示与性能"]
             case .playback:
                 return ["音源与音质", "播放设置", "LX 音源"]
             case .accounts:
@@ -1069,6 +1088,14 @@ struct SettingsView: View {
         "关于": "版本 免责声明 运行环境"
     ]
 
+    private var showsSettingsGroups: Bool {
+#if os(iOS)
+        settingsPage != nil || !settingsQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+#else
+        true
+#endif
+    }
+
     private func isSettingsGroupVisible(_ title: String) -> Bool {
 #if os(iOS)
         let query = settingsQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1076,7 +1103,7 @@ struct SettingsView: View {
             let haystack = (title + " " + (Self.settingsKeywords[title] ?? "")).lowercased()
             return haystack.contains(query)
         }
-        return true
+        return settingsPage?.groups.contains(title) == true
 #else
         return true
 #endif
@@ -1085,6 +1112,42 @@ struct SettingsView: View {
 #if os(iOS)
     @ViewBuilder
     private var settingsNavigator: some View {
+        if let category = settingsPage {
+            Button {
+                settingsPage = nil
+                expandedSettings.removeAll()
+                settingsQuery = ""
+            } label: {
+                Label("全部设置", systemImage: "chevron.left")
+            }
+            Text(category.rawValue)
+                .font(.title2.bold())
+        } else if settingsQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            ForEach(SettingsCategory.allCases) { category in
+                Button {
+                    expandedSettings.removeAll()
+                    settingsPage = category
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: category.icon)
+                            .frame(width: 28)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(category.rawValue).font(.headline)
+                            Text(category.summary)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.leading)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                    }
+                    .padding(16)
+                    .background(settingsCardFill, in: RoundedRectangle(cornerRadius: 18))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 15, weight: .medium))

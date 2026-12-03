@@ -131,17 +131,13 @@ struct LXArtistDetailView: View {
     }
 
     private var artistHeader: some View {
-        HStack(spacing: 16) {
-            CachedAsyncImage(url: avatarURL?.resizedImageURL(384)) {
-                Image(systemName: "person.crop.circle")
-                    .font(.system(size: 44, weight: .light))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(width: 92, height: 92)
-            .clipShape(Circle())
-            .overlay(Circle().strokeBorder(.primary.opacity(0.1), lineWidth: 1))
+        VStack(spacing: 16) {
+            DetailRecordWall(
+                coverURL: avatarURL?.resizedImageURL(512),
+                artworkURLs: DetailRecordWall.artworkURLs(model.tracks.map { $0.album.picUrl })
+            )
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(spacing: 6) {
                 Text(artistName)
                     .font(.title3.weight(.semibold))
                     .lineLimit(2)

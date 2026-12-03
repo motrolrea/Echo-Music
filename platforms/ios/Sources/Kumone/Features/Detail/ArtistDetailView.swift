@@ -187,14 +187,7 @@ struct ArtistDetailView: View {
 
     private func compactHeader(_ artist: ArtistSummary) -> some View {
         VStack(spacing: 0) {
-            CachedAsyncImage(url: artist.picUrl?.resizedImageURL(512))
-                .frame(width: 200, height: 200)
-                .clipShape(Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.22), lineWidth: 1))
-                .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
-                .contentShape(Circle())
-                .onTapGesture { openAvatar(artist) }
-                .padding(.top, 24)
+            recordWall(artist)
                 .padding(.bottom, 20)
             VStack(spacing: 14) {
                 VStack(spacing: 5) {
@@ -249,6 +242,15 @@ struct ArtistDetailView: View {
         .environment(\.colorScheme, .dark)
     }
 
+    private func recordWall(_ artist: ArtistSummary) -> some View {
+        let images = (albums + epsAndSingles).map { $0.picUrl } + hotSongs.map { $0.album.picUrl }
+        return DetailRecordWall(
+            coverURL: artist.picUrl?.resizedImageURL(512),
+            artworkURLs: DetailRecordWall.artworkURLs(images),
+            onOpenCover: { openAvatar(artist) }
+        )
+    }
+
     private func openAvatar(_ artist: ArtistSummary) {
         guard let url = artist.picUrl?.resizedImageURL(1024) else { return }
         previewImage = PreviewImage(url: url, title: artist.name)
@@ -257,14 +259,8 @@ struct ArtistDetailView: View {
     // MARK: - Regular Header
 
     private func regularHeader(_ artist: ArtistSummary) -> some View {
-        HStack(alignment: .center, spacing: 28) {
-            CachedAsyncImage(url: artist.picUrl?.resizedImageURL(512))
-                .frame(width: 180, height: 180)
-                .clipShape(Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.22), lineWidth: 1))
-                .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
-                .contentShape(Circle())
-                .onTapGesture { openAvatar(artist) }
+        VStack(alignment: .leading, spacing: 28) {
+            recordWall(artist)
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("歌手")
