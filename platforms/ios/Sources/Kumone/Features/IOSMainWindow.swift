@@ -830,9 +830,8 @@ public struct IOSMainWindow: View {
 
     @ViewBuilder
     private var tabInterface: some View {
-        // iOS 26 and later supply the real system Liquid Glass through
-        // TabView and its bottom accessory. Do not substitute a custom
-        // Material tab bar on iOS 27, otherwise the system effect is lost.
+        // Keep the system Liquid Glass tab bar on iOS 26 and later.
+        // The mini player owns its surface so the entire capsule can slide.
         Group {
             if #available(iOS 26.0, *) {
                 iOS26TabInterface
@@ -862,30 +861,33 @@ public struct IOSMainWindow: View {
         }
     }
 
-    /// Attach the bottom mini-player accessory only when something is playing.
-    /// Leaving the modifier on with empty content still renders an empty,
-    /// translucent accessory platter above the tab bar when idle (#35), so we
-    /// apply it conditionally.
+    /// Keep the mini player's surface independent of the system tab bar.
     @available(iOS 26.0, *)
     private var iOS26TabInterface: some View {
         iOS26TabView
             .tabBarMinimizeBehavior(tabBarMinimizes ? .onScrollDown : .never)
-            // Keep one TabView identity while the accessory appears/disappears.
-            // This preserves the iOS 26 matched-transition zoom anchor.
+            .animation(AppAnimation.standard, value: player.hasCurrentTrack)
+    }
+
+    @available(iOS 26.0, *)
+    private func iOS26PlayerTab<Content: View>(
+        _ tab: IOSTab,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        tabStack(tab, content)
             .modifier(MiniPlayerAccessoryModifier(
-                isActive: player.hasCurrentTrack,
+                isActive: player.hasCurrentTrack && selectedTab == tab,
                 hidesPlayer: workoutChrome.active,
                 transitionNamespace: nowPlayingTransition,
                 colorScheme: resolvedColorScheme
             ))
-            .animation(AppAnimation.standard, value: player.hasCurrentTrack)
     }
 
     @available(iOS 26.0, *)
     private var iOS26TabView: some View {
         TabView(selection: $selectedTab) {
             Tab(bilibiliChrome ? "视频" : "推荐", systemImage: bilibiliChrome ? "play.rectangle" : "house", value: .home) {
-                tabStack(.home) {
+                iOS26PlayerTab(.home) {
                     if bilibiliChrome {
                         BilibiliContentView(locked: .videos, showsPlatformSwitcher: true)
                     } else {
@@ -895,7 +897,7 @@ public struct IOSMainWindow: View {
             }
 
             Tab(bilibiliChrome ? "直播" : "精选", systemImage: bilibiliChrome ? "dot.radiowaves.left.and.right" : "square.grid.2x2", value: .explore) {
-                tabStack(.explore) {
+                iOS26PlayerTab(.explore) {
                     if bilibiliChrome {
                         BilibiliContentView(locked: .live, showsPlatformSwitcher: true)
                     } else {
@@ -905,7 +907,7 @@ public struct IOSMainWindow: View {
             }
 
             Tab(bilibiliChrome ? "动态" : "歌单", systemImage: bilibiliChrome ? "bolt.horizontal.circle" : "music.note.list", value: .playlists) {
-                tabStack(.playlists) {
+                iOS26PlayerTab(.playlists) {
                     if bilibiliChrome {
                         BilibiliContentView(locked: .dynamic, showsPlatformSwitcher: true)
                     } else {
@@ -915,7 +917,7 @@ public struct IOSMainWindow: View {
             }
 
             Tab("我的", systemImage: "person.crop.circle", value: .profile) {
-                tabStack(.profile) { MyProfileView() }
+                iOS26PlayerTab(.profile) { MyProfileView() }
             }
 
             // 搜索小球：精选页收起时换成精选搜索，其余情况仍是全站搜索。
@@ -1257,50 +1259,20 @@ private struct MiniPlayerAccessoryModifier: ViewModifier {
     let hidesPlayer: Bool
     let transitionNamespace: Namespace.ID
     let colorScheme: ColorScheme
-    @ViewBuilder
+    @ObservedObject private var bottomCollapse = BottomBarCollapseStore.shared
+    @AppStorage("moumusic.tabBarMinimize") private var tabBarMinimizes = true
+
     func body(content: Content) -> some View {
-        if isActive {
-            if #available(iOS 26.1, *) {
-                // 动态收起整个配件，连底座一起隐藏。修饰符保持不动，标签页身份不会重建。
-                content.tabViewBottomAccessory(isEnabled: !hidesPlayer) {
-                    IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace)
+        content
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if isActive && !hidesPlayer {
+                    IOSMiniPlayerBar(presentation: tabBarMinimizes && bottomCollapse.isCollapsed ? .collapsed : .legacyOverlay)
+                        .nowPlayingTransitionSource(in: transitionNamespace)
                         .environment(\.colorScheme, colorScheme)
-                }
-            } else {
-                // 26.0 只能收起内容；空配件仍会留下一层底座。
-                content.tabViewBottomAccessory {
-                    if hidesPlayer {
-                        Color.clear
-                            .frame(width: 0, height: 0)
-                            .accessibilityHidden(true)
-                    } else {
-                        IOSMiniPlayerAccessory(transitionNamespace: transitionNamespace)
-                            .environment(\.colorScheme, colorScheme)
-                    }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
                 }
             }
-        } else {
-            content
-        }
-    }
-}
-
-@available(iOS 26.0, *)
-private struct IOSMiniPlayerAccessory: View {
-    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
-    let transitionNamespace: Namespace.ID
-
-    var body: some View {
-        IOSMiniPlayerBar(presentation: presentation)
-            // Match the complete system accessory, never only its artwork.
-            .nowPlayingTransitionSource(in: transitionNamespace)
-    }
-
-    private var presentation: IOSMiniPlayerBar.Presentation {
-        let placementIsInline = placement.map { $0 == .inline }
-        return NowPlayingPresentationMetrics.shouldUseInlineMiniPlayerLayout(
-            placementIsInline: placementIsInline
-        ) ? .inlineAccessory : .bottomAccessory
     }
 }
 
@@ -1320,12 +1292,7 @@ private extension View {
     }
 }
 
-/// Renders mini-player content inside either a system-owned tab accessory or
-/// the material-backed compatibility overlay used before iOS 26.
-///
-/// Do not add a background for `bottomAccessory` or `inlineAccessory`: the
-/// tab view owns their Liquid Glass surface and adding another material creates
-/// a visibly nested card.
+/// Renders the complete draggable mini-player capsule, including its glass surface.
 struct IOSMiniPlayerBar: View {
     enum Presentation {
         case bottomAccessory
@@ -1344,6 +1311,7 @@ struct IOSMiniPlayerBar: View {
     let presentation: Presentation
     /// 横滑时整条迷你播放器跟手位移，松手后整框滑出、下一首从另一侧滑入。
     @State private var dragOffset: CGFloat = 0
+    @State private var containerWidth: CGFloat = 0
     @State private var isSwitchingTrack = false
     private enum DragAxis { case horizontal, vertical }
     @State private var dragAxis: DragAxis?
@@ -1353,6 +1321,14 @@ struct IOSMiniPlayerBar: View {
         playerBarSurface
             .contentShape(Rectangle())
             .offset(x: dragOffset)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { containerWidth = proxy.size.width }
+                        .onChange(of: proxy.size.width) { containerWidth = $0 }
+                }
+                .allowsHitTesting(false)
+            }
             // A recognized drag cancels the summary/control buttons' taps.
             .highPriorityGesture(expandGesture)
             .onChange(of: isDragging) { active in
@@ -1564,7 +1540,7 @@ struct IOSMiniPlayerBar: View {
     private func commitSwipe(direction: CGFloat) {
         guard !isSwitchingTrack else { return }
         isSwitchingTrack = true
-        let fly: CGFloat = -direction * 440
+        let fly = -direction * max(containerWidth + 48, abs(dragOffset) + 48)
         withAnimation(.easeIn(duration: 0.2)) {
             dragOffset = fly
         }

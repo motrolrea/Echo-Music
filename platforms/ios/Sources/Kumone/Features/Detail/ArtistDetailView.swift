@@ -13,6 +13,8 @@ struct ArtistDetailView: View {
     @State private var isLoading = true
     @State private var errorMessage: String?
     @State private var previewImage: PreviewImage?
+    @State private var headerHeight: CGFloat = 480
+    @State private var pageWidth: CGFloat = 0
 
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var account: AccountStore
@@ -20,7 +22,7 @@ struct ArtistDetailView: View {
 
     private var isCompact: Bool {
         #if os(iOS)
-        return UIDevice.current.userInterfaceIdiom == .phone || horizontalSizeClass == .compact
+        return UIDevice.current.userInterfaceIdiom == .phone || horizontalSizeClass == .compact || (pageWidth > 0 && pageWidth < 760)
         #else
         return false
         #endif
@@ -30,12 +32,21 @@ struct ArtistDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: isCompact ? 16 : 26) {
                 if let artist {
-                    if isCompact {
-                        compactHeader(artist)
-                    } else {
-                        regularHeader(artist)
-                            .padding(.horizontal, Theme.Layout.contentInset)
-                            .padding(.top, 16)
+                    Group {
+                        if isCompact {
+                            compactHeader(artist)
+                        } else {
+                            regularHeader(artist)
+                                .padding(.horizontal, Theme.Layout.contentInset)
+                                .padding(.top, 16)
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .environment(\.colorScheme, .dark)
+                    .background {
+                        GeometryReader { geometry in
+                            Color.clear.preference(key: DetailHeaderHeightKey.self, value: geometry.size.height)
+                        }
                     }
 
                     if !hotSongs.isEmpty {
@@ -118,6 +129,19 @@ struct ArtistDetailView: View {
                 PlayerClearanceSpacer()
             }
         }
+        .onPreferenceChange(DetailHeaderHeightKey.self) { headerHeight = $0 }
+        .background {
+            GeometryReader { geometry in
+                DetailArtworkBackground(
+                    url: artist?.picUrl?.resizedImageURL(512),
+                    headerHeight: headerHeight,
+                    viewportHeight: geometry.size.height,
+                    topInset: geometry.safeAreaInsets.top
+                )
+                .onAppear { pageWidth = geometry.size.width }
+                .onChange(of: geometry.size.width) { pageWidth = $0 }
+            }
+        }
         #if os(macOS)
         .navigationTitle(artist?.name ?? String(localized: "歌手"))
         #else
@@ -163,10 +187,15 @@ struct ArtistDetailView: View {
 
     private func compactHeader(_ artist: ArtistSummary) -> some View {
         VStack(spacing: 0) {
-            Color.clear
-                .frame(height: 210)
-                .contentShape(Rectangle())
+            CachedAsyncImage(url: artist.picUrl?.resizedImageURL(512))
+                .frame(width: 200, height: 200)
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(.white.opacity(0.22), lineWidth: 1))
+                .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
+                .contentShape(Circle())
                 .onTapGesture { openAvatar(artist) }
+                .padding(.top, 24)
+                .padding(.bottom, 20)
             VStack(spacing: 14) {
                 VStack(spacing: 5) {
                     Text(artist.name)
@@ -218,32 +247,6 @@ struct ArtistDetailView: View {
         .padding(.bottom, 24)
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
-        .background {
-            GeometryReader { geometry in
-                CachedAsyncImage(url: artist.picUrl?.resizedImageURL(1024))
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .clipped()
-                    .overlay {
-                        LinearGradient(colors: [.black.opacity(0.05), .black.opacity(0.15), .black.opacity(0.85)],
-                                       startPoint: .top, endPoint: .bottom)
-                    }
-            }
-        }
-        .clipped()
-    }
-
-    /// 官方歌手页那种「封面铺底 + 毛玻璃压暗」的头部。
-    private func artistHeroBackground(_ artist: ArtistSummary, cornerRadius: CGFloat) -> some View {
-        ZStack {
-            CachedAsyncImage(url: artist.picUrl?.resizedImageURL(320)) {
-                Color.clear
-            }
-            .scaledToFill()
-            .blur(radius: 30, opaque: false)
-            .opacity(0.5)
-            Rectangle().fill(.ultraThinMaterial).opacity(0.55)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 
     private func openAvatar(_ artist: ArtistSummary) {
@@ -310,8 +313,7 @@ struct ArtistDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(24)
-        .background { artistHeroBackground(artist, cornerRadius: 28) }
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .padding(.bottom, 24)
     }
 
     private func albumCard(_ album: AlbumSummary) -> some View {

@@ -15,15 +15,6 @@ struct SettingsView: View {
 #endif
     @State private var cacheSize = "计算中…"
 
-    private var lyricsCurrentColorBinding: Binding<Color> {
-        Binding(get: { settings.lyricsCurrentColor },
-                set: { settings.lyricsCurrentColorHex = $0.hexString })
-    }
-
-    private var lyricsInactiveColorBinding: Binding<Color> {
-        Binding(get: { settings.lyricsInactiveColor },
-                set: { settings.lyricsInactiveColorHex = $0.hexString })
-    }
     @State private var isClearingCache = false
     @State private var cacheProgress: Double?
     @State private var cacheClearMessage: String?
@@ -52,12 +43,10 @@ struct SettingsView: View {
     @AppStorage("moumusic.mixWithOthers") private var mixWithOthers = false
     @AppStorage("moumusic.hapticsEnabled") private var hapticsEnabled = true
     @AppStorage("moumusic.autoPlayLast") private var autoPlayLast = false
-    @AppStorage("moumusic.miniPlayerSwipeTracks") private var miniPlayerSwipeTracks = true
     @AppStorage("moumusic.vipReminder") private var vipReminder = true
     @AppStorage("moumusic.qualityDowngradeNotice") private var qualityDowngradeNotice = true
     @AppStorage("moumusic.vipThirdPartyFallback") private var vipThirdPartyFallback = false
     @AppStorage("moumusic.fadeEnabled") private var fadeEnabled = true
-    @AppStorage("moumusic.netease.autoSignIn") private var neteaseAutoSignIn = true
     @AppStorage("moumusic.showDeveloperTools") private var showDeveloperToolsEntry = true
 #endif
     @StateObject private var backupStore = AppDataBackupManager.shared
@@ -85,8 +74,8 @@ struct SettingsView: View {
         settingsPresentation
     }
 
-    private var settingsContent: AnyView {
-        AnyView(ScrollView {
+    private var settingsContent: some View {
+        ScrollView {
             VStack(alignment: .leading, spacing: 14) {
 #if os(iOS)
             settingsNavigator
@@ -138,16 +127,9 @@ struct SettingsView: View {
                         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: options)
                     }
                 Toggle("播放暂停淡入淡出", isOn: $fadeEnabled)
-                Toggle("网易云每日自动签到", isOn: $neteaseAutoSignIn)
-                    .onChange(of: neteaseAutoSignIn) { enabled in
-                        guard enabled else { return }
-                        Task { await AccountStore.shared.signInNeteaseToday() }
-                    }
+                NeteaseSignInSettingsView()
                 Toggle("启动时自动播放上次歌曲", isOn: $autoPlayLast)
-                Toggle("在迷你播放器左右滑动切歌", isOn: $miniPlayerSwipeTracks)
-                Text("开启后，在底栏迷你播放器上向左或向右滑动即可切换上/下一首；纵向滑动仍然是展开播放页。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                MiniPlayerGestureSettingsView()
                 Toggle("第三方音源播放会员歌时提醒", isOn: $vipReminder)
                 Toggle("音质降级时提示", isOn: $qualityDowngradeNotice)
                 Text("所选音质（如母带、环绕声）这首歌没有、改按较低音质播放时，是否弹出提示。关闭后只在诊断日志里记录。")
@@ -450,8 +432,7 @@ struct SettingsView: View {
                         .monospacedDigit()
                 }
                 Slider(value: $settings.lyricsOffset, in: -2...2, step: 0.05)
-                ColorPicker("正在唱的歌词颜色", selection: lyricsCurrentColorBinding, supportsOpacity: false)
-                ColorPicker("其他歌词颜色", selection: lyricsInactiveColorBinding, supportsOpacity: false)
+                LyricsColorSettingsView()
 #if os(macOS)
                 Toggle("桌面歌词", isOn: $settings.showDesktopLyrics)
                 Toggle("桌面歌词水平居中", isOn: $settings.desktopLyricsCentered)
@@ -462,16 +443,7 @@ struct SettingsView: View {
             }
 
             settingsGroup("锁屏设置") {
-                Toggle("锁屏沉浸式封面", isOn: $settings.lockScreenImmersiveArtwork)
-                Toggle("锁屏动态效果", isOn: $settings.lockScreenAnimatedArtworkAutoPlay)
-                if settings.lockScreenAnimatedArtworkAutoPlay {
-                    Toggle("动态封面使用低分辨率", isOn: $settings.lockScreenAnimatedArtworkLowResolution)
-                        .padding(.leading, 12)
-                }
-                Text("动态锁屏封面只影响锁屏与灵动岛展示，不会改变实际播放的音质。低电量模式下系统可能自动停用动态效果。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                LockScreenSettingsView()
             }
 
             settingsGroup("存储与下载") {
@@ -734,11 +706,11 @@ struct SettingsView: View {
                 detail: "动态封面：\(settings.lockScreenImmersiveArtwork ? "开" : "关")，自动播放：\(settings.lockScreenAnimatedArtworkAutoPlay ? "开" : "关")"
             )
             updateCacheSize()
-        })
+        }
     }
 
-    private var settingsFilePresentation: AnyView {
-        AnyView(settingsContent
+    private var settingsFilePresentation: some View {
+        settingsContent
         .fileExporter(
             isPresented: $isExportingBackup,
             document: exportDocument,
@@ -797,11 +769,10 @@ struct SettingsView: View {
             }
         }
 #endif
-        )
     }
 
-    private var settingsPresentation: AnyView {
-        AnyView(settingsFilePresentation
+    private var settingsPresentation: some View {
+        settingsFilePresentation
         .navigationTitle("设置")
 #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -849,7 +820,6 @@ struct SettingsView: View {
             Task { await backgroundStore.importDarkSelection() }
         }
 #endif
-        )
     }
 
     private func wallpaperPicker(
@@ -936,13 +906,13 @@ struct SettingsView: View {
         }
     }
 
+    @ViewBuilder
     private func settingsGroup<Content: View>(
         _ title: String,
         @ViewBuilder content: () -> Content
-    ) -> AnyView {
-        guard isSettingsGroupVisible(title) else { return AnyView(EmptyView()) }
+    ) -> some View {
         let isExpanded = expandedSettings.contains(title) || !settingsQuery.isEmpty
-        return AnyView(
+        if isSettingsGroupVisible(title) {
             VStack(alignment: .leading, spacing: 0) {
                 Button {
                     guard settingsQuery.isEmpty else { return }
@@ -999,7 +969,7 @@ struct SettingsView: View {
                     .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.8)
             }
             .shadow(color: .black.opacity(0.04), radius: 10, y: 4)
-        )
+        }
     }
 
     private var settingsCardFill: Color {
@@ -1231,6 +1201,69 @@ struct SettingsView: View {
         }
     }
 }
+
+private struct LyricsColorSettingsView: View {
+    @EnvironmentObject private var settings: SettingsManager
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ColorPicker("正在唱的歌词颜色", selection: Binding(
+                get: { settings.lyricsCurrentColor },
+                set: { settings.lyricsCurrentColorHex = $0.hexString }
+            ), supportsOpacity: false)
+            ColorPicker("其他歌词颜色", selection: Binding(
+                get: { settings.lyricsInactiveColor },
+                set: { settings.lyricsInactiveColorHex = $0.hexString }
+            ), supportsOpacity: false)
+        }
+    }
+}
+
+private struct LockScreenSettingsView: View {
+    @EnvironmentObject private var settings: SettingsManager
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Toggle("锁屏沉浸式封面", isOn: $settings.lockScreenImmersiveArtwork)
+            Toggle("锁屏动态效果", isOn: $settings.lockScreenAnimatedArtworkAutoPlay)
+            if settings.lockScreenAnimatedArtworkAutoPlay {
+                Toggle("动态封面使用低分辨率", isOn: $settings.lockScreenAnimatedArtworkLowResolution)
+                    .padding(.leading, 12)
+            }
+            Text("动态锁屏封面只影响锁屏与灵动岛展示，不会改变实际播放的音质。低电量模式下系统可能自动停用动态效果。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+#if os(iOS)
+private struct MiniPlayerGestureSettingsView: View {
+    @AppStorage("moumusic.miniPlayerSwipeTracks") private var miniPlayerSwipeTracks = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Toggle("在迷你播放器左右滑动切歌", isOn: $miniPlayerSwipeTracks)
+            Text("开启后，在底栏迷你播放器上向左或向右滑动即可切换上/下一首；纵向滑动仍然是展开播放页。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct NeteaseSignInSettingsView: View {
+    @AppStorage("moumusic.netease.autoSignIn") private var neteaseAutoSignIn = true
+
+    var body: some View {
+        Toggle("网易云每日自动签到", isOn: $neteaseAutoSignIn)
+            .onChange(of: neteaseAutoSignIn) { enabled in
+                guard enabled else { return }
+                Task { await AccountStore.shared.signInNeteaseToday() }
+            }
+    }
+}
+#endif
 
 /// A compact three-way control matching the native settings pattern in the
 /// reference UI. The binding applies the same transition whether the user

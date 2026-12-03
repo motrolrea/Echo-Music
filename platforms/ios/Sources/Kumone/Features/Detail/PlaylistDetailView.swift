@@ -77,6 +77,8 @@ struct PlaylistDetailView: View {
     @State private var showFullDescription = false
     @State private var isUpdatingSubscription = false
     @State private var previewImage: PreviewImage?
+    @State private var headerHeight: CGFloat = 480
+    @State private var pageWidth: CGFloat = 0
 
     init(playlistID: Int, isLikedList: Bool = false) {
         self.playlistID = playlistID
@@ -90,7 +92,7 @@ struct PlaylistDetailView: View {
 
     private var isCompact: Bool {
         #if os(iOS)
-        return UIDevice.current.userInterfaceIdiom == .phone || horizontalSizeClass == .compact
+        return UIDevice.current.userInterfaceIdiom == .phone || horizontalSizeClass == .compact || (pageWidth > 0 && pageWidth < 760)
         #else
         return false
         #endif
@@ -100,12 +102,24 @@ struct PlaylistDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: isCompact ? 16 : 20) {
                 if let detail = model.detail {
-                    if isCompact {
-                        compactHeader(detail)
-                    } else {
-                        regularHeader(detail)
-                            .padding(.horizontal, Theme.Layout.contentInset)
-                            .padding(.top, 16)
+                    Group {
+                        if isCompact {
+                            compactHeader(detail)
+                        } else {
+                            ViewThatFits(in: .horizontal) {
+                                regularHeader(detail)
+                                    .padding(.horizontal, Theme.Layout.contentInset)
+                                    .padding(.top, 16)
+                                compactHeader(detail)
+                            }
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .environment(\.colorScheme, .dark)
+                    .background {
+                        GeometryReader { geometry in
+                            Color.clear.preference(key: DetailHeaderHeightKey.self, value: geometry.size.height)
+                        }
                     }
 
                     VStack(alignment: .leading, spacing: 12) {
@@ -133,12 +147,6 @@ struct PlaylistDetailView: View {
                     .padding(.horizontal, isCompact ? 6 : Theme.Layout.contentInset - 10)
                     }
                     .padding(.vertical, isCompact ? 16 : 0)
-                    .background {
-                        if isCompact {
-                            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                                .fill(.background)
-                        }
-                    }
 
                     if model.isLoadingMore {
                         HStack {
@@ -157,6 +165,19 @@ struct PlaylistDetailView: View {
                     .frame(minHeight: 400)
                 }
                 PlayerClearanceSpacer()
+            }
+        }
+        .onPreferenceChange(DetailHeaderHeightKey.self) { headerHeight = $0 }
+        .background {
+            GeometryReader { geometry in
+                DetailArtworkBackground(
+                    url: model.detail?.coverImgUrl?.resizedImageURL(512),
+                    headerHeight: headerHeight,
+                    viewportHeight: geometry.size.height,
+                    topInset: geometry.safeAreaInsets.top
+                )
+                .onAppear { pageWidth = geometry.size.width }
+                .onChange(of: geometry.size.width) { pageWidth = $0 }
             }
         }
         #if os(macOS)
@@ -178,18 +199,13 @@ struct PlaylistDetailView: View {
 
     private func compactHeader(_ detail: PlaylistDetail) -> some View {
         VStack(spacing: 18) {
-            GeometryReader { geometry in
-                CachedAsyncImage(url: detail.coverImgUrl?.resizedImageURL(1024))
-                    .frame(width: geometry.size.width, height: 310)
-                    .clipped()
-                    .overlay {
-                        LinearGradient(colors: [.clear, .clear, Color(red: 0.16, green: 0.11, blue: 0.09)],
-                                       startPoint: .top, endPoint: .bottom)
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture { openCover(detail) }
-            }
-            .frame(height: 310)
+            CachedAsyncImage(url: detail.coverImgUrl?.resizedImageURL(512))
+                .frame(width: 220, height: 220)
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
+                .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
+                .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
+                .onTapGesture { openCover(detail) }
+                .padding(.top, 24)
 
             VStack(spacing: 18) {
                 VStack(spacing: 8) {
@@ -316,22 +332,6 @@ struct PlaylistDetailView: View {
         .padding(.bottom, 24)
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
-        .background(Color(red: 0.16, green: 0.11, blue: 0.09))
-        .clipped()
-    }
-
-    /// 歌单页头部铺一层封面模糊底，接近官方那种「封面主导」的观感。
-    private func playlistHeroBackground(_ detail: PlaylistDetail, cornerRadius: CGFloat) -> some View {
-        ZStack {
-            CachedAsyncImage(url: detail.coverImgUrl?.resizedImageURL(320)) {
-                Color.clear
-            }
-            .scaledToFill()
-            .blur(radius: 34, opaque: false)
-            .opacity(0.42)
-            Rectangle().fill(.ultraThinMaterial).opacity(0.5)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 
     private func openCover(_ detail: PlaylistDetail) {
@@ -403,8 +403,7 @@ struct PlaylistDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(24)
-        .background { playlistHeroBackground(detail, cornerRadius: 28) }
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .padding(.bottom, 24)
     }
 
     private func actionRow(_ detail: PlaylistDetail) -> some View {
@@ -559,5 +558,54 @@ struct PlaylistDetailView: View {
         }
         .padding(.horizontal, isCompact ? 16 : Theme.Layout.contentInset)
         .padding(.top, 16)
+    }
+}
+
+struct DetailHeaderHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 480
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+struct DetailArtworkBackground: View {
+    let url: URL?
+    let headerHeight: CGFloat
+    let viewportHeight: CGFloat
+    let topInset: CGFloat
+
+    @State private var colors: ArtworkColors = .fallback
+
+    var body: some View {
+        Rectangle()
+            .fill(.background)
+            .overlay(alignment: .top) {
+                LinearGradient(
+                    colors: [colors.primary, colors.secondary],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .overlay(Color.black.opacity(0.18))
+                .mask {
+                    LinearGradient(stops: [
+                        .init(color: .white, location: 0),
+                        .init(color: .white, location: min((headerHeight + topInset) / max(headerHeight + topInset + 100, viewportHeight * 0.55), 0.95)),
+                        .init(color: .clear, location: 1)
+                    ], startPoint: .top, endPoint: .bottom)
+                }
+                .frame(height: max(headerHeight + topInset + 100, viewportHeight * 0.55))
+                .offset(y: -topInset)
+            }
+            .ignoresSafeArea(edges: [.top, .horizontal])
+            .allowsHitTesting(false)
+            .task(id: url) {
+                colors = .fallback
+                guard let url, let image = await ImageCache.shared.image(for: url),
+                      !Task.isCancelled else { return }
+                withAnimation(.easeInOut(duration: 0.35)) {
+                    colors = ArtworkPalette.extract(from: image, cacheKey: url.absoluteString)
+                }
+            }
     }
 }

@@ -260,6 +260,7 @@ final class PlayerService: ObservableObject {
             UserDefaults.standard.set(Double(playbackRate), forKey: "player.playbackRate")
             guard isPlaying else { return }
             engine.rate = playbackRate
+            syncLyrics(at: pendingLyricSeek ?? livePlaybackTime)
             NowPlayingManager.shared.updateElapsed(progress, rate: Double(playbackRate))
         }
     }
@@ -610,33 +611,19 @@ final class PlayerService: ObservableObject {
     private var pendingLyricSeek: TimeInterval?
     private var pendingLyricSeekDeadline = Date.distantPast
 
-    /// 歌词定位用的时间（视图侧逐帧外推，不需要等 0.1s 的进度回调）。
-    /// 减去输出链路延迟：AVPlayer 的 currentTime 是媒体时间，耳机/蓝牙真正
-    /// 出声要再晚几十到几百毫秒，不减掉的话逐字歌词会永远比人声早一点。
+    /// AVPlayer 的媒体时钟由系统同步到输出；没有实测残差时不再叠加
+    /// AVAudioSession 的设备延迟。用户校准偏移由歌词消费端统一应用。
     var lyricDisplayTime: TimeInterval {
-        let position = lyricClock.position(duration: duration)
-        guard audioOutputLatency > 0 else { return position }
-        return max(position - audioOutputLatency, 0)
+        lyricClock.position(duration: duration)
     }
-
-    #if os(iOS)
-    private var audioOutputLatency: TimeInterval = 0
-
-    private func refreshAudioOutputLatency() {
-        let session = AVAudioSession.sharedInstance()
-        let latency = session.outputLatency + session.ioBufferDuration
-        audioOutputLatency = latency.isFinite ? min(max(latency, 0), 0.5) : 0
-    }
-    #else
-    private var audioOutputLatency: TimeInterval = 0
-    #endif
 
     private var lyricReferenceTime: TimeInterval { lyricDisplayTime }
 
     private var lyricClockRate: Double {
         // 缓冲 / 寻址 / 暂停时引擎的 rate 仍是请求值（通常是 1），
         // 拿它外推会让歌词在声音停住时继续前进，所以状态不对就按 0 处理。
-        guard isPlaying, !isBuffering, engine.currentItem != nil,
+        guard isPlaying, !isBuffering, !isScrubbing, !seekInFlight,
+              pendingLyricSeek == nil, engine.currentItem != nil,
               engine.timeControlStatus == .playing else { return 0 }
         let rate = Double(engine.rate)
         return rate.isFinite ? max(rate, 0) : 0
@@ -793,7 +780,6 @@ final class PlayerService: ObservableObject {
             let mixOptions: AVAudioSession.CategoryOptions = UserDefaults.standard.bool(forKey: "moumusic.mixWithOthers") ? [.mixWithOthers] : []
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: mixOptions)
             try AVAudioSession.sharedInstance().setActive(true)
-            refreshAudioOutputLatency()
         } catch {
             print("Failed to activate audio session: \(error)")
         }
@@ -835,7 +821,6 @@ final class PlayerService: ObservableObject {
         ) { [weak self] note in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.refreshAudioOutputLatency()
                 guard SettingsManager.shared.autoPauseOnRouteChange,
                       let reasonValue = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                       let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue),
@@ -1337,9 +1322,9 @@ final class PlayerService: ObservableObject {
                     if let target = self.pendingLyricSeek {
                         let landed = self.engine.currentTime().seconds
                         let resolved = (landed.isFinite && abs(landed - target) <= 3) ? landed : target
+                        if abs(resolved - target) <= 1.0 { self.clearPendingLyricSeek() }
                         self.lyricClock.reanchor(to: resolved, rate: self.lyricClockRate)
                         self.updateLyricsCursor(at: self.lyricReferenceTime)
-                        if abs(resolved - target) <= 1.0 { self.clearPendingLyricSeek() }
                     }
                     self.scheduleLyricResync()
                     let completions = self.queuedSeekCompletions
