@@ -57,6 +57,7 @@ struct BilibiliBeansAccountCard: View {
     let uid: String?
     let stats: BilibiliAccountStats
     let onSignOut: () -> Void
+    @ObservedObject private var appearance = ProfileAppearanceStore.cardStore(for: "bilibili")
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -80,11 +81,12 @@ struct BilibiliBeansAccountCard: View {
                     HStack(spacing: 8) {
                         Text(name)
                             .font(.title3.weight(.bold))
+                            .profileCardForeground(.primary)
                             .lineLimit(1)
                         if let level = stats.level {
                             Text("LV\(level)")
                                 .font(.caption.weight(.heavy))
-                                .foregroundStyle(.white)
+                                .profileCardForeground(.white)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(Color.orange, in: Capsule())
@@ -93,7 +95,7 @@ struct BilibiliBeansAccountCard: View {
                     if let uid {
                         Text("UID \(uid)")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .profileCardForeground(.secondary)
                     }
                 }
                 Spacer(minLength: 0)
@@ -112,27 +114,34 @@ struct BilibiliBeansAccountCard: View {
             Button(action: onSignOut) {
                 Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
                     .font(.headline.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .profileCardForeground(.primary)
             }
             .buttonStyle(.plain)
         }
         .padding(16)
-        .compatGlass(interactive: false, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .background {
+            if appearance.cardBackground == nil || appearance.cardBackgroundHidden {
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(.clear)
+                    .compatGlass(interactive: false, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            }
+        }
         .overlay {
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .strokeBorder(.primary.opacity(0.08), lineWidth: 0.8)
         }
+        .editableProfileCardBackground("bilibili", cornerRadius: 28)
     }
 
     private func statCell(_ value: String, _ title: String) -> some View {
         VStack(spacing: 2) {
             Text(value)
                 .font(.title3.weight(.bold))
-                .foregroundStyle(Theme.accent)
+                .profileCardForeground(Theme.accent)
                 .monospacedDigit()
             Text(title)
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .profileCardForeground(.secondary)
         }
         .frame(maxWidth: .infinity)
     }
