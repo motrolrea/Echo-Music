@@ -177,18 +177,22 @@ struct PlaylistDetailView: View {
     // MARK: - Compact (Mobile) Header
 
     private func compactHeader(_ detail: PlaylistDetail) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 14) {
-                CachedAsyncImage(url: detail.coverImgUrl?.resizedImageURL(384))
-                    .frame(width: 128, height: 128)
-                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous)
-                        .strokeBorder(.white.opacity(0.16), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
-                    .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous))
+        VStack(spacing: 18) {
+            GeometryReader { geometry in
+                CachedAsyncImage(url: detail.coverImgUrl?.resizedImageURL(1024))
+                    .frame(width: geometry.size.width, height: 310)
+                    .clipped()
+                    .overlay {
+                        LinearGradient(colors: [.clear, .clear, Color(red: 0.16, green: 0.11, blue: 0.09)],
+                                       startPoint: .top, endPoint: .bottom)
+                    }
+                    .contentShape(Rectangle())
                     .onTapGesture { openCover(detail) }
+            }
+            .frame(height: 310)
 
-                VStack(alignment: .leading, spacing: 6) {
+            VStack(spacing: 18) {
+                VStack(spacing: 8) {
                     Text(isLikedList ? String(localized: "我喜欢的音乐") : detail.name)
                         .font(.system(size: 21, weight: .bold))
                         .lineLimit(3)
@@ -211,6 +215,8 @@ struct PlaylistDetailView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 24)
 
             if let description = detail.description, !description.isEmpty {
                 Button {
@@ -227,6 +233,7 @@ struct PlaylistDetailView: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .padding(.horizontal, 24)
                 .sheet(isPresented: $showFullDescription) {
                     NavigationStack {
                         ScrollView {
@@ -248,7 +255,18 @@ struct PlaylistDetailView: View {
             }
 
             // Compact Action Bar
-            HStack(spacing: 10) {
+            HStack(spacing: 16) {
+                Button {
+                    player.play(tracks: playable.shuffled(), source: .playlist(playlistID),
+                                context: model.detail.map { .playlist(id: playlistID, name: $0.name) })
+                } label: {
+                    Image(systemName: "shuffle")
+                        .font(.system(size: 21, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel("随机播放")
+
                 Button {
                     player.play(tracks: playable, source: .playlist(playlistID),
                                 context: model.detail.map { .playlist(id: playlistID, name: $0.name) })
@@ -258,11 +276,10 @@ struct PlaylistDetailView: View {
                         Text("播放全部 (\(playable.count))")
                     }
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.black)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
-                    .background(Theme.accentGradient, in: Capsule())
-                    .shadow(color: Theme.accent.opacity(0.3), radius: 6, y: 2)
+                    .padding(.vertical, 13)
+                    .background(.white, in: Capsule())
                 }
                 .buttonStyle(.pressable)
 
@@ -294,21 +311,12 @@ struct PlaylistDetailView: View {
                     .accessibilityLabel(detail.subscribed ? "取消网易云订阅" : "订阅到网易云")
                 }
             }
+            .padding(.horizontal, 20)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 28)
         .padding(.bottom, 24)
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
-        .background {
-            GeometryReader { geometry in
-                CachedAsyncImage(url: detail.coverImgUrl?.resizedImageURL(768))
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .blur(radius: 28)
-                    .overlay(Color.black.opacity(0.55))
-                    .clipped()
-            }
-        }
+        .background(Color(red: 0.16, green: 0.11, blue: 0.09))
         .clipped()
     }
 
