@@ -65,7 +65,7 @@ struct LXPlaylistDetailView: View {
             }
             .background(alignment: .top) {
                 DetailArtworkBackground(
-                    url: model.detail?.coverURL,
+                    url: model.detail?.coverURL.flatMap { URL(string: $0) },
                     headerHeight: headerHeight,
                     viewportHeight: geometry.size.height,
                     topInset: geometry.safeAreaInsets.top

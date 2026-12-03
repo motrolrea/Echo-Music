@@ -115,7 +115,7 @@ struct LXArtistDetailView: View {
         }
         .background(alignment: .top) {
             DetailArtworkBackground(
-                url: avatarURL,
+                url: avatarURL.flatMap { URL(string: $0) },
                 headerHeight: headerHeight,
                 viewportHeight: geometry.size.height,
                 topInset: geometry.safeAreaInsets.top

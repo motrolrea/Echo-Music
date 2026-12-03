@@ -149,7 +149,7 @@ struct NeteaseSocialListView: View {
     var body: some View {
         List {
             if !account.isLoggedIn {
-                NavigationLink("登录网易云后查看", value: Destination.accountSync)
+                NavigationLink(value: Destination.accountSync) { Text("登录网易云后查看") }
             } else {
                 ForEach(users, id: \.userId) { user in
                     NavigationLink(value: Destination.neteaseUser(user)) {
@@ -227,8 +227,8 @@ struct NeteaseSocialUserView: View {
                 Text(profile.nickname).font(.title2)
                 Text("网易云音乐 · uid \(profile.userId)").font(.caption)
                 if let signature = profile.signature { Text(signature) }
-                NavigationLink("关注", value: Destination.neteaseSocial(uid: profile.userId, kind: .follows))
-                NavigationLink("粉丝", value: Destination.neteaseSocial(uid: profile.userId, kind: .fans))
+                NavigationLink(value: Destination.neteaseSocial(uid: profile.userId, kind: .follows)) { Text("关注") }
+                NavigationLink(value: Destination.neteaseSocial(uid: profile.userId, kind: .fans)) { Text("粉丝") }
             }
             Section("公开歌单") {
                 if loading { ProgressView() }
@@ -237,7 +237,7 @@ struct NeteaseSocialUserView: View {
                     Button("重试") { Task { await load() } }
                 }
                 ForEach(playlists) { playlist in
-                    NavigationLink(playlist.name, value: Destination.playlist(playlist.id))
+                    NavigationLink(value: Destination.playlist(playlist.id)) { Text(playlist.name) }
                 }
                 if !loading && error == nil && playlists.isEmpty { Text("暂无公开歌单") }
             }
