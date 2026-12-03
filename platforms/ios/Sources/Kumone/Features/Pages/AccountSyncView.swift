@@ -22,20 +22,36 @@ struct AccountSyncView: View {
     @State private var records: [PlayRecordItem] = []
     @State private var recordsError: String?
     @State private var showPlaylistPicker = false
+    @State private var isSigningIn = false
+    @AppStorage("moumusic.netease.autoSignIn") private var autoSignIn = true
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                sourceOnlyNotice
-
+                sectionHeading("账号状态", detail: "网易云音乐 · 资料与云端内容")
                 if account.isLoggedIn, let profile = account.profile {
                     profileCard(profile)
-                    cloudPlaylistsCard
-                    syncCard
-                    recentRecords
                 } else {
                     loginCard
                 }
+
+                sectionHeading("平台账号", detail: "各平台独立登录与管理")
+                platformAccountsCard
+
+                sectionHeading("同步选项", detail: "按需选择歌单，自动记录有效收听")
+                if account.isLoggedIn {
+                    dailySignInCard
+                    cloudPlaylistsCard
+                    syncCard
+                    recentRecords
+                }
+                DisclosureGroup("查看各平台同步能力") {
+                    platformSyncCapabilitiesCard
+                        .padding(.top, 12)
+                }
+                .font(.subheadline.weight(.medium))
+                .tint(Theme.accent)
+                sourceOnlyNotice
 
                 PlayerClearanceSpacer()
             }
@@ -45,7 +61,7 @@ struct AccountSyncView: View {
         .navigationTitle("账号同步")
         .toolbar {
             if account.isLoggedIn {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
                         Task { await refresh() }
                     } label: {
@@ -87,6 +103,58 @@ struct AccountSyncView: View {
                     .environmentObject(account)
             }
             .presentationDetents([.large])
+        }
+    }
+
+    private func sectionHeading(_ title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.title3.weight(.semibold))
+            Text(detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.top, 8)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var dailySignInCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Toggle(isOn: $autoSignIn) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("每日自动签到")
+                        .font(.subheadline.weight(.semibold))
+                    Text("使用网易云账号每天自动尝试签到")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(Theme.accent)
+            .onChange(of: autoSignIn) { enabled in
+                if enabled { signInToday() }
+            }
+            Divider()
+            Button(action: signInToday) {
+                HStack {
+                    Label("立即签到", systemImage: "calendar.badge.checkmark")
+                    Spacer(minLength: 8)
+                    if isSigningIn { ProgressView() }
+                }
+                .frame(minHeight: 44)
+            }
+            .disabled(isSigningIn)
+        }
+        .padding(16)
+        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func signInToday() {
+        guard !isSigningIn else { return }
+        isSigningIn = true
+        Task {
+            await account.signInNeteaseToday()
+            isSigningIn = false
         }
     }
 
@@ -247,7 +315,7 @@ struct AccountSyncView: View {
             Label("网易云账号与同步", systemImage: "lock.shield.fill")
                 .font(.headline)
                 .foregroundStyle(Theme.accent)
-            Text("登录网易云后可以同步账号资料、每日推荐、云端歌单、播放记录和听歌时长。QQ 音乐、酷狗音乐、哔哩哔哩的账号在各自平台页面里登录和管理。")
+            Text("登录网易云后可以同步账号资料、每日推荐、云端歌单、播放记录和听歌时长。其他平台可在上方「平台账号」中登录，也可前往各自平台页面管理。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -328,10 +396,16 @@ struct AccountSyncView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
-            Button("退出", role: .destructive) {
-                Task { await account.logout(); records = [] }
+            Menu {
+                Button("退出登录", role: .destructive) {
+                    Task { await account.logout(); records = [] }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
-            .font(.subheadline.weight(.medium))
+            .accessibilityLabel("账号管理")
         }
         .padding(16)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -399,11 +473,6 @@ struct AccountSyncView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
-                Button("刷新") {
-                    Task { await refresh() }
-                }
-                .font(.caption.weight(.semibold))
-                .disabled(isRefreshing || account.isSyncingPlaylists)
             }
 
             Button {

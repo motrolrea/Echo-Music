@@ -43,7 +43,7 @@ public enum CrashCatcher {
     }
 
     private static func record(_ exception: NSException) {
-        let frames = Thread.callStackSymbols.joined(separator: "\n")
+        let frames = exception.callStackSymbols.joined(separator: "\n")
         let text = """
         \(formatter.string(from: Date())) 未捕获异常 \(exception.name.rawValue)
         原因：\(exception.reason ?? "-")
@@ -76,10 +76,12 @@ public enum CrashCatcher {
         try? FileManager.default.removeItem(at: url)
         Task { @MainActor in
             DiagnosticLogStore.shared.append(
-                level: .error,
-                category: "崩溃现场",
-                message: "上次运行中断：\(lastLine)",
-                detail: String(text.suffix(5000))
+                level: text.contains("未捕获异常 ") ? .error : .info,
+                category: "运行现场",
+                message: text.contains("未捕获异常 ")
+                    ? "上次运行记录了未捕获异常：\(lastLine)"
+                    : "上次运行末尾记录（无法据此确认崩溃）：\(lastLine)",
+                detail: text
             )
         }
     }

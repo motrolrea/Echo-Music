@@ -1212,7 +1212,22 @@ final class PlayerService: ObservableObject {
         updateLyricsCursor(at: lyricReferenceTime)
     }
 
-    private func publishLyrics(_ parsed: ParsedLyrics, for track: Track, generation: Int) {
+    private var realignedLyricsGeneration: Int?
+
+    private func publishLyrics(_ parsed: ParsedLyrics, for track: Track, generation: Int,
+                               isRealignment: Bool = false) {
+        guard !Task.isCancelled, generation == resolveGeneration,
+              currentTrack?.id == track.id, currentTrack?.source == track.source,
+              currentTrack?.sourceMetadata == track.sourceMetadata else { return }
+        if !isRealignment, realignedLyricsGeneration == generation {
+            if parsed.hasVerbatimTimings, let existing = lyrics, !existing.hasVerbatimTimings,
+               let aligned = LyricsParser.alignVerbatim(parsed, to: existing) {
+                publishLyrics(aligned, for: track, generation: generation, isRealignment: true)
+            }
+            return
+        }
+        if let existing = lyrics, existing.hasVerbatimTimings, !parsed.hasVerbatimTimings { return }
+        if isRealignment { realignedLyricsGeneration = generation }
         lyrics = parsed
         DiagnosticLogStore.shared.append(
             level: .info, category: "歌词", message: parsed.hasVerbatimTimings ? "逐字歌词" : "逐句歌词",
@@ -2746,10 +2761,16 @@ final class PlayerService: ObservableObject {
 #if os(iOS)
         guard let matched = await LXCatalogService.matchingTrack(track, on: servedPlatform),
               let native = try? await LXCatalogService.nativeLyrics(for: matched) else { return }
-        let parsed = LyricsParser.parseLX(lyric: native.lyric, tlyric: native.tlyric,
+        var parsed = LyricsParser.parseLX(lyric: native.lyric, tlyric: native.tlyric,
                                            rlyric: native.rlyric, lxlyric: native.lxlyric)
-        guard !parsed.isEmpty, !Task.isCancelled, generation == resolveGeneration else { return }
-        publishLyrics(parsed, for: track, generation: generation)
+        guard !parsed.isEmpty, !Task.isCancelled, generation == resolveGeneration,
+              currentTrack?.id == track.id, currentTrack?.source == track.source,
+              currentTrack?.sourceMetadata == track.sourceMetadata else { return }
+        if let existing = lyrics, existing.hasVerbatimTimings, !parsed.hasVerbatimTimings {
+            guard let aligned = LyricsParser.alignVerbatim(existing, to: parsed) else { return }
+            parsed = aligned
+        }
+        publishLyrics(parsed, for: track, generation: generation, isRealignment: true)
         DiagnosticLogStore.shared.append(level: .info, category: "歌词", message: "\(track.name)：歌词改用 \(servedPlatform) 平台的版本",
                                          detail: "音频取自 \(servedPlatform)，与歌曲自身平台的版本时长不同，歌词按实际播放的版本对齐。")
 #endif
@@ -2818,8 +2839,20 @@ final class PlayerService: ObservableObject {
                 if !qrcLines.isEmpty {
                     var parsed = ParsedLyrics()
                     parsed.lines = qrcLines
-                    publishLyrics(parsed, for: track, generation: generation)
-                    return
+                    if !["tx", "qq"].contains(sourceKey) {
+                        // Catalogue matches can have a different intro. Align only
+                        // when repeated text anchors establish a stable shift.
+                        if let native = try? await LXCatalogService.nativeLyrics(for: track) {
+                            let reference = LyricsParser.parseLX(lyric: native.lyric)
+                            parsed = LyricsParser.alignVerbatim(parsed, to: reference) ?? reference
+                        } else {
+                            parsed = ParsedLyrics()
+                        }
+                    }
+                    if !parsed.isEmpty {
+                        publishLyrics(parsed, for: track, generation: generation)
+                        return
+                    }
                 }
             }
         }
@@ -2874,6 +2907,7 @@ final class PlayerService: ObservableObject {
         // If this platform has no lyric endpoint or no result, search every
         // supported catalogue platform by metadata. IDs are never reused
         // across platforms, so a matched track is required before fetching.
+        let platformReference = lineTimedFallback
         let fallbackPlatforms = ["tx", "wy", "kw", "kg", "mg"]
         for platform in fallbackPlatforms where platform != sourceKey {
             guard !Task.isCancelled, generation == resolveGeneration else { return }
@@ -2888,7 +2922,9 @@ final class PlayerService: ObservableObject {
             if !parsed.isEmpty {
                 guard !Task.isCancelled, generation == resolveGeneration else { return }
                 if parsed.hasVerbatimTimings {
-                    publishLyrics(parsed, for: track, generation: generation)
+                    guard let platformReference,
+                          let aligned = LyricsParser.alignVerbatim(parsed, to: platformReference) else { continue }
+                    publishLyrics(aligned, for: track, generation: generation)
                     return
                 }
                 lineTimedFallback = lineTimedFallback ?? parsed
@@ -2908,10 +2944,14 @@ final class PlayerService: ObservableObject {
                 if !parsed.isEmpty {
                     guard !Task.isCancelled, generation == resolveGeneration else { return }
                     if parsed.hasVerbatimTimings {
-                        publishLyrics(parsed, for: track, generation: generation)
-                        return
+                        if let platformReference,
+                           let aligned = LyricsParser.alignVerbatim(parsed, to: platformReference) {
+                            publishLyrics(aligned, for: track, generation: generation)
+                            return
+                        }
+                    } else {
+                        lineTimedFallback = lineTimedFallback ?? parsed
                     }
-                    lineTimedFallback = lineTimedFallback ?? parsed
                 }
             }
         }
@@ -2923,8 +2963,7 @@ final class PlayerService: ObservableObject {
             publishLyrics(lineTimedFallback, for: track, generation: generation)
             return
         }
-        lyrics = ParsedLyrics()
-        updateLyricsCursor(at: lyricReferenceTime)
+        publishLyrics(ParsedLyrics(), for: track, generation: generation)
         return
 #else
 

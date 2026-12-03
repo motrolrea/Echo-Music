@@ -151,6 +151,9 @@ struct MyProfileView: View {
                         .font(.system(size: 16, weight: .semibold))
                 }
                 .accessibilityLabel("设置")
+                .simultaneousGesture(TapGesture().onEnded {
+                    CrashCatcher.mark("设置入口：我的页面 gearshape")
+                })
             }
         }
         .sheet(isPresented: $showDownloads) {
@@ -500,14 +503,14 @@ struct MyProfileView: View {
     private var moumusicIdentityCard: some View {
         MouGlassCard(cornerRadius: 28) {
             ZStack {
-                if let local = appearance.cardBackground {
+                if let local = appearance.cardBackground, !appearance.cardBackgroundHidden {
                     ProfileCardBackgroundView(image: local, zoom: appearance.cardZoom,
-                                              x: appearance.cardOffsetX, y: appearance.cardOffsetY)
+                                              x: appearance.cardOffsetX, y: appearance.cardOffsetY, blur: appearance.cardBlur)
                         .frame(maxWidth: .infinity, minHeight: 180, maxHeight: 260)
                         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                         .overlay(Color.black.opacity(0.26))
                         .allowsHitTesting(false)
-                } else if let background = moumusicServer.profile?.backgroundURL,
+                } else if !appearance.cardBackgroundHidden, let background = moumusicServer.profile?.backgroundURL,
                    let url = URL(string: background), !background.isEmpty {
                     AsyncImage(url: url) { phase in
                         if case .success(let image) = phase {
@@ -620,8 +623,10 @@ struct MyProfileView: View {
                     .foregroundStyle(Theme.accent)
                 }
                 }
+                .padding(.bottom, 32)
             }
         }
+        .editableProfileCardBackground("moumusic", rendersBackground: false, cornerRadius: 28)
     }
 
     private var aggregateSections: some View {
@@ -676,9 +681,7 @@ struct MyProfileView: View {
                     stats: platformStats(level: kugou.level, playlists: nil, hearts: nil, listens: nil, follows: kugou.follows, fans: kugou.fans)
                 ) { showKugouLogin = true }
                 if kugou.isLoggedIn {
-                    playlistSectionCard {
-                        PlatformAccountPlaylists(platform: .kg)
-                    }
+                    PlatformAccountPlaylists(platform: .kg)
                 }
             case .tx:
                 sessionProfile(
@@ -691,10 +694,7 @@ struct MyProfileView: View {
                     stats: platformStats(level: qqMusic.level, playlists: nil, hearts: nil, listens: nil, follows: qqMusic.follows, fans: qqMusic.fans)
                 ) { showQQMusicLogin = true }
                 if qqMusic.isLoggedIn {
-                    playlistSectionCard {
-                        PlatformAccountPlaylists(platform: .tx)
-                            .padding(.horizontal, 6)
-                    }
+                    PlatformAccountPlaylists(platform: .tx)
                 }
             case .sd:
                 sessionProfile(
@@ -733,7 +733,7 @@ struct MyProfileView: View {
                             NavigationLink(value: Destination.neteaseSocial(uid: account.profile?.userId ?? 0, kind: .follows)) {
                                 profileCount("关注", account.profile?.follows ?? 0)
                             }.buttonStyle(.plain)
-                            NavigationLink { AccountPlaylistsView() } label: {
+                            NavigationLink { NeteaseAccountPlaylistsView() } label: {
                                 profileCount("歌单", account.userPlaylists.count)
                             }.buttonStyle(.plain)
                         }
@@ -819,6 +819,8 @@ struct MyProfileView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 4)
+                .padding(.bottom, 32)
+                .editableProfileCardBackground("netease")
             }
             if account.isLoggedIn {
                 let favorites = account.userPlaylists.filter(\.isLikedSongsList)
@@ -900,6 +902,8 @@ struct MyProfileView: View {
                 .accessibilityLabel(loggedIn ? "重新登录\(title)" : "登录\(title)")
             }
             .frame(maxWidth: .infinity)
+            .padding(.bottom, 32)
+            .editableProfileCardBackground(brand)
         }
     }
 
@@ -943,6 +947,8 @@ struct MyProfileView: View {
                     .buttonStyle(.bordered)
                 }
             }
+            .padding(.bottom, 32)
+            .editableProfileCardBackground("migu", cornerRadius: 24)
         }
     }
 
@@ -1005,6 +1011,8 @@ struct MyProfileView: View {
                     ))
                 }
             }
+            .padding(.bottom, 32)
+            .editableProfileCardBackground("bilibili", cornerRadius: 24)
             BilibiliCloudPlaylistsCard()
         }
     }
@@ -1841,7 +1849,7 @@ private struct MoumusicProfileEditorView: View {
                     }
                     if let local = appearance.cardBackground {
                         ProfileCardBackgroundView(image: local, zoom: appearance.cardZoom,
-                                                  x: appearance.cardOffsetX, y: appearance.cardOffsetY)
+                                                  x: appearance.cardOffsetX, y: appearance.cardOffsetY, blur: appearance.cardBlur)
                             .frame(maxWidth: .infinity)
                             .frame(height: 150)
                             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))

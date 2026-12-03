@@ -113,7 +113,9 @@ final class DiagnosticLogStore: ObservableObject {
         let url = currentLogFileURL
         if let attributes = try? fileManager.attributesOfItem(atPath: url.path),
            let size = attributes[.size] as? Int, size > 5 * 1024 * 1024 {
-            try? fileManager.removeItem(at: url)
+            let archive = url.deletingPathExtension()
+                .appendingPathExtension("\(UUID().uuidString).log")
+            try? fileManager.moveItem(at: url, to: archive)
         }
         if fileManager.fileExists(atPath: url.path),
            let handle = try? FileHandle(forWritingTo: url) {

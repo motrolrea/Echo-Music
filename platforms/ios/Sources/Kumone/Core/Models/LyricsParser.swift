@@ -66,6 +66,35 @@ struct ParsedLyrics: Hashable {
 }
 
 enum LyricsParser {
+    static func alignVerbatim(_ candidate: ParsedLyrics, to reference: ParsedLyrics) -> ParsedLyrics? {
+        func key(_ text: String) -> String {
+            String(text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })
+        }
+        let referenceGroups = Dictionary(grouping: reference.lines, by: { key($0.text) })
+        let candidateGroups = Dictionary(grouping: candidate.lines, by: { key($0.text) })
+        let shifts = candidate.lines.compactMap { line -> TimeInterval? in
+            let text = key(line.text)
+            guard text.count >= 4, candidateGroups[text]?.count == 1,
+                  let matches = referenceGroups[text], matches.count == 1 else { return nil }
+            return matches[0].time - line.time
+        }.sorted()
+        guard shifts.count >= 3 else { return nil }
+        let shift = shifts[shifts.count / 2]
+        guard shifts.allSatisfy({ abs($0 - shift) <= 0.35 }) else { return nil }
+        var aligned = candidate
+        aligned.lines = candidate.lines.map { line in
+            var adjusted = line
+            adjusted = LyricLine(id: line.id, time: line.time + shift, text: line.text,
+                                 translation: line.translation, romaji: line.romaji,
+                                 furigana: line.furigana,
+                                 words: line.words?.map {
+                                     LyricWord(text: $0.text, start: $0.start + shift, duration: $0.duration)
+                                 })
+            return adjusted
+        }
+        return aligned
+    }
+
     /// Parses the common LX User API lyric payload without forcing it through
     /// NetEase's response model.  LX sources may return translated or romaji
     /// lines alongside the main LRC body.
@@ -192,10 +221,11 @@ enum LyricsParser {
                 if let msStr = match.output.3, let ms = Double(msStr) {
                     frac = ms / pow(10, Double(msStr.count))
                 }
-                result.append((min * 60 + sec + frac + offset, content))
+                result.append((min * 60 + sec + frac, content))
             }
         }
-        return result.sorted { $0.0 < $1.0 }
+        // Offset is document-wide, even when the tag follows the timed lines.
+        return result.map { ($0.0 + offset, $0.1) }.sorted { $0.0 < $1.0 }
     }
 
     /// Parses NetEase verbatim `yrc` lyrics: each content line is
@@ -251,6 +281,11 @@ enum LyricsParser {
         let wordTag = #/<(\d+),(\d+)>/#
         var lines: [LyricLine] = []
         var idx = 0
+        let documentOffset = normalize(body).components(separatedBy: .newlines).compactMap { raw -> Double? in
+            let line = raw.trimmingCharacters(in: .whitespaces).lowercased()
+            guard line.hasPrefix("[offset:"), let end = line.firstIndex(of: "]") else { return nil }
+            return Double(line[line.index(line.startIndex, offsetBy: 8)..<end]).map { $0 / 1000 }
+        }.last ?? 0
 
         for raw in normalize(body).components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespaces)
@@ -260,7 +295,7 @@ enum LyricsParser {
             let fraction = head.output.3.map { value in
                 (Double(value) ?? 0) / pow(10, Double(value.count))
             } ?? 0
-            let lineStart = minutes * 60 + seconds + fraction
+            let lineStart = minutes * 60 + seconds + fraction + documentOffset
             let content = line[head.range.upperBound...]
             let matches = content.matches(of: wordTag)
             guard !matches.isEmpty else { continue }

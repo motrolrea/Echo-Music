@@ -93,6 +93,40 @@ enum NeteaseAPI {
         return SocialPage(users: users, hasMore: more && !users.isEmpty)
     }
 
+    struct UserDetail {
+        let profile: UserProfile
+        let level: Int?
+        let follows: Int?
+        let fans: Int?
+        let listenSongs: Int?
+        let playlistCount: Int?
+        let eventCount: Int?
+    }
+
+    static func userDetail(uid: Int) async throws -> UserDetail {
+        guard let data = await userDetailData(uid: uid) else {
+            throw NeteaseAPIError.business(code: -1, message: "未获取到个人资料")
+        }
+        _ = try client.decoded(CodeOnly.self, from: data)
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let fields = root["profile"] as? [String: Any] else {
+            throw NeteaseAPIError.business(code: -1, message: "未获取到个人资料")
+        }
+        let profile = try JSONDecoder().decode(UserProfile.self, from: JSONSerialization.data(withJSONObject: fields))
+        guard profile.userId == uid else {
+            throw NeteaseAPIError.business(code: -1, message: "个人资料与用户不匹配")
+        }
+        return UserDetail(
+            profile: profile,
+            level: intValue(root["level"]) ?? intValue(fields["level"]),
+            follows: intValue(fields["follows"]) ?? intValue(fields["followCount"]) ?? intValue(root["follows"]),
+            fans: intValue(fields["followeds"]) ?? intValue(fields["fans"]) ?? intValue(root["followeds"]),
+            listenSongs: intValue(root["listenSongs"]) ?? intValue(fields["listenSongs"]),
+            playlistCount: intValue(fields["playlistCount"]),
+            eventCount: intValue(fields["eventCount"])
+        )
+    }
+
     // MARK: - Auth
 
     struct QRKeyResponse: Decodable {

@@ -1,6 +1,38 @@
 ﻿#if os(iOS)
 import SwiftUI
 
+struct NeteaseAccountPlaylistsView: View {
+    @EnvironmentObject private var account: AccountStore
+
+    var body: some View {
+        List {
+            if account.userPlaylists.isEmpty {
+                Text(account.isLoggedIn ? "暂无网易云歌单" : "登录网易云后查看歌单")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(account.userPlaylists) { playlist in
+                NavigationLink(value: Destination.playlist(playlist.id)) {
+                    HStack(spacing: 12) {
+                        CachedAsyncImage(url: playlist.coverURL?.resizedImageURL(160)) {
+                            Color.secondary.opacity(0.15)
+                        }
+                        .frame(width: 52, height: 52)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(playlist.name).font(.body.weight(.semibold)).lineLimit(1)
+                            Text("\(playlist.trackCount) 首").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("网易云歌单")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { if account.isLoggedIn { await account.refreshLibrary() } }
+        .refreshable { if account.isLoggedIn { await account.refreshLibrary() } }
+    }
+}
+
 /// Playlists of the signed-in Kugou and QQ Music accounts.
 struct AccountPlaylistsView: View {
     @EnvironmentObject private var qqMusic: QQMusicSessionStore
@@ -238,15 +270,27 @@ struct PlatformAccountPlaylists: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             if isLoggedIn, hasContent {
-                Shelf(title: "我的歌单", seeAll: { showAll = true }, rowHeight: Theme.Layout.coverShelfHeight) {
-                    if platform == .kg {
-                        ForEach(kugouLists) { list in kugouCard(list) }
-                    } else if platform == .sd {
-                        ForEach(qishuiLists) { list in qishuiCard(list) }
-                    } else {
-                        ForEach(qqLists) { list in qqCard(list) }
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionHeader(title: "我的歌单", action: { showAll = true })
+                        .padding(.horizontal, 14)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 16) {
+                            if platform == .kg {
+                                ForEach(kugouLists) { list in kugouCard(list) }
+                            } else if platform == .sd {
+                                ForEach(qishuiLists) { list in qishuiCard(list) }
+                            } else {
+                                ForEach(qqLists) { list in qqCard(list) }
+                            }
+                        }
+                        .frame(height: Theme.Layout.coverShelfHeight)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
                     }
                 }
+                .padding(.vertical, 14)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+                .clipShape(RoundedRectangle(cornerRadius: 18))
             }
         }
         .navigationDestination(isPresented: $showAll) {

@@ -102,12 +102,9 @@ struct ProviderProfileStatusView: View {
         List {
             if loggedIn {
                 Section("账号资料") {
-                    Text((isQQ ? qqMusic.profileName : kugou.profileName) ?? "资料未获取")
-                    Text("关注：\((isQQ ? qqMusic.follows : kugou.follows).map(String.init) ?? "未获取")")
-                    Text("粉丝：\((isQQ ? qqMusic.fans : kugou.fans).map(String.init) ?? "未获取")")
-                    Text("听歌数：未获取")
-                    Text("当前资料接口未提供可验证的听歌数和社交名单。已返回的关注、粉丝数量来自平台账号资料。")
-                        .font(.caption).foregroundStyle(.secondary)
+                    if let name = isQQ ? qqMusic.profileName : kugou.profileName { Text(name) }
+                    if let count = isQQ ? qqMusic.follows : kugou.follows { Text("关注：\(count)") }
+                    if let count = isQQ ? qqMusic.fans : kugou.fans { Text("粉丝：\(count)") }
                     if let error = isQQ ? qqMusic.profileError : kugou.profileError {
                         Text(error).foregroundStyle(.secondary)
                     }
@@ -217,42 +214,130 @@ struct NeteaseSocialListView: View {
 
 struct NeteaseSocialUserView: View {
     let profile: UserProfile
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var detail: NeteaseAPI.UserDetail?
+    @State private var detailError: String?
     @State private var playlists: [PlaylistSummary] = []
     @State private var error: String?
     @State private var loading = true
+    private var displayedProfile: UserProfile { detail?.profile ?? profile }
 
     var body: some View {
-        List {
-            Section {
-                Text(profile.nickname).font(.title2)
-                Text("网易云音乐 · uid \(profile.userId)").font(.caption)
-                if let signature = profile.signature { Text(signature) }
-                NavigationLink(value: Destination.neteaseSocial(uid: profile.userId, kind: .follows)) { Text("关注") }
-                NavigationLink(value: Destination.neteaseSocial(uid: profile.userId, kind: .fans)) { Text("粉丝") }
-            }
-            Section("公开歌单") {
-                if loading { ProgressView() }
-                if let error {
-                    Text(error)
-                    Button("重试") { Task { await load() } }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                profileHeader
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 28) {
+                        NavigationLink(value: Destination.neteaseSocial(uid: profile.userId, kind: .follows)) {
+                            Text(socialLabel("关注", count: detail?.follows))
+                        }
+                        NavigationLink(value: Destination.neteaseSocial(uid: profile.userId, kind: .fans)) {
+                            Text(socialLabel("粉丝", count: detail?.fans))
+                        }
+                    }
+                    .font(.headline)
+                    if let count = detail?.listenSongs, count >= 0 { Text("累计听歌 \(count) 首") }
+                    if let count = detail?.playlistCount, count >= 0 { Text("歌单 \(count)") }
+                    if let count = detail?.eventCount, count >= 0 { Text("动态 \(count)") }
+                    if let detailError {
+                        Text(detailError).font(.caption).foregroundStyle(.secondary)
+                        Button("重试个人资料") { Task { await loadDetail() } }
+                    }
+                    Divider()
+                    Text("公开歌单").font(.title3.bold())
+                    if loading { ProgressView() }
+                    if let error {
+                        Text(error).foregroundStyle(.secondary)
+                        Button("重试歌单") { Task { await loadPlaylists() } }
+                    }
+                    ForEach(playlists) { playlist in
+                        NavigationLink(value: Destination.playlist(playlist.id)) { Text(playlist.name) }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 8)
+                    }
+                    if !loading && error == nil && playlists.isEmpty { Text("暂无公开歌单") }
                 }
-                ForEach(playlists) { playlist in
-                    NavigationLink(value: Destination.playlist(playlist.id)) { Text(playlist.name) }
-                }
-                if !loading && error == nil && playlists.isEmpty { Text("暂无公开歌单") }
+                .padding(.horizontal, 20)
+                PlayerClearanceSpacer()
             }
-            PlayerClearanceSpacer()
         }
         .navigationTitle("个人资料")
-        .task { await load() }
+        .task(id: profile.userId) {
+            async let profileRequest: Void = loadDetail()
+            async let playlistRequest: Void = loadPlaylists()
+            _ = await (profileRequest, playlistRequest)
+        }
     }
 
-    @MainActor private func load() async {
+    private var profileHeader: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            CachedAsyncImage(url: (displayedProfile.avatarUrl ?? profile.avatarUrl)?.resizedImageURL(240)) {
+                Image(systemName: "person.crop.circle.fill")
+                    .resizable().foregroundStyle(.secondary)
+            }
+            .frame(width: 88, height: 88)
+            .clipShape(Circle())
+            .overlay(Circle().stroke(.white.opacity(0.8), lineWidth: 3))
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(displayedProfile.nickname).font(.title2.bold())
+                if let level = detail?.level, level >= 0 {
+                    Text("Lv.\(level)").font(.subheadline.bold())
+                }
+            }
+            Text("网易云音乐 · uid \(profile.userId)").font(.caption).foregroundStyle(.secondary)
+            if let signature = displayedProfile.signature, !signature.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(signature).font(.subheadline)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 116)
+        .padding(.bottom, 20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            GeometryReader { geometry in
+                ZStack {
+                    Color.clear
+                    if let background = displayedProfile.backgroundUrl ?? profile.backgroundUrl,
+                       !background.isEmpty {
+                        CachedAsyncImage(url: background.resizedImageURL(1200)) { Color.clear }
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                            .clipped()
+                    }
+                    LinearGradient(colors: [.clear, colorScheme == .dark ? .black : .white], startPoint: .top, endPoint: .bottom)
+                }
+            }
+        }
+    }
+
+    private func socialLabel(_ title: String, count: Int?) -> String {
+        guard let count, count >= 0 else { return title }
+        return "\(count) \(title)"
+    }
+
+    @MainActor private func loadDetail() async {
+        detailError = nil
+        do {
+            let result = try await NeteaseAPI.userDetail(uid: profile.userId)
+            guard !Task.isCancelled else { return }
+            detail = result
+        } catch {
+            guard !Task.isCancelled else { return }
+            detailError = error.localizedDescription
+        }
+    }
+
+    @MainActor private func loadPlaylists() async {
         loading = true
         error = nil
         defer { loading = false }
-        do { playlists = try await NeteaseAPI.userPlaylists(uid: profile.userId) }
-        catch { self.error = error.localizedDescription }
+        do {
+            let result = try await NeteaseAPI.userPlaylists(uid: profile.userId)
+            guard !Task.isCancelled else { return }
+            playlists = result.filter { $0.privacy == 0 }
+        } catch {
+            guard !Task.isCancelled else { return }
+            self.error = error.localizedDescription
+        }
     }
 }
 

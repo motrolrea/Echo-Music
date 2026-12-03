@@ -587,7 +587,7 @@ struct DetailArtworkBackground: View {
                 .mask {
                     LinearGradient(stops: [
                         .init(color: .white, location: 0),
-                        .init(color: .white, location: min((headerHeight + topInset) / max(headerHeight + topInset + 100, viewportHeight * 0.55), 0.95)),
+                        .init(color: .white, location: 0.18),
                         .init(color: .clear, location: 1)
                     ], startPoint: .top, endPoint: .bottom)
                 }

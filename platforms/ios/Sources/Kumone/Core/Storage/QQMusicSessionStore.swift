@@ -159,7 +159,13 @@ final class QQMusicSessionStore: ObservableObject {
         level = profile?.level ?? 0
         fans = profile?.fans
         follows = profile?.follows
-        profileError = profile == nil ? "账号资料未获取，请刷新或重新登录" : nil
+        if profile == nil {
+            profileError = "账号资料未获取，请刷新或重新登录"
+        } else if fans == nil || follows == nil {
+            profileError = "QQ 音乐未返回完整的粉丝/关注统计"
+        } else {
+            profileError = nil
+        }
     }
 
     private static func hasUsableCredential(_ cookie: String) -> Bool {

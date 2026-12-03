@@ -12,23 +12,53 @@ final class ProfileAppearanceStore: ObservableObject {
     @Published private(set) var background: UIImage?
     /// Album picture for the Moumusic ID card, with the framing the user chose.
     @Published private(set) var cardBackground: UIImage?
-    @Published var cardZoom: Double = UserDefaults.standard.object(forKey: "moumusic.profile.card.zoom") as? Double ?? 1 {
-        didSet { UserDefaults.standard.set(cardZoom, forKey: "moumusic.profile.card.zoom") }
+    @Published var cardZoom: Double = 1 {
+        didSet { UserDefaults.standard.set(cardZoom, forKey: "\(scope).profile.card.zoom") }
     }
-    @Published var cardOffsetX: Double = UserDefaults.standard.object(forKey: "moumusic.profile.card.x") as? Double ?? 0 {
-        didSet { UserDefaults.standard.set(cardOffsetX, forKey: "moumusic.profile.card.x") }
+    @Published var cardOffsetX: Double = 0 {
+        didSet { UserDefaults.standard.set(cardOffsetX, forKey: "\(scope).profile.card.x") }
     }
-    @Published var cardOffsetY: Double = UserDefaults.standard.object(forKey: "moumusic.profile.card.y") as? Double ?? 0 {
-        didSet { UserDefaults.standard.set(cardOffsetY, forKey: "moumusic.profile.card.y") }
+    @Published var cardOffsetY: Double = 0 {
+        didSet { UserDefaults.standard.set(cardOffsetY, forKey: "\(scope).profile.card.y") }
     }
     @Published var nickname: String = UserDefaults.standard.string(forKey: "moumusic.profile.nickname") ?? "" {
         didSet { UserDefaults.standard.set(nickname.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "moumusic.profile.nickname") }
     }
 
-    private init() {
+    private let scope: String
+    private static var platformStores: [String: ProfileAppearanceStore] = [:]
+
+    static func cardStore(for platform: String) -> ProfileAppearanceStore {
+        if platform == "moumusic" { return shared }
+        if let store = platformStores[platform] { return store }
+        let store = ProfileAppearanceStore(scope: platform)
+        platformStores[platform] = store
+        return store
+    }
+
+    @Published var cardBlur: Double = 0 {
+        didSet { UserDefaults.standard.set(cardBlur, forKey: "\(scope).profile.card.blur") }
+    }
+    @Published var cardBackgroundHidden = false {
+        didSet { UserDefaults.standard.set(cardBackgroundHidden, forKey: "\(scope).profile.card.hidden") }
+    }
+
+    private var cardURL: URL { Self.url(scope == "moumusic" ? "card" : "card-\(scope)") }
+
+    private init(scope: String = "moumusic") {
+        self.scope = scope
         avatar = UIImage(contentsOfFile: Self.url("avatar").path)
         background = UIImage(contentsOfFile: Self.url("background").path)
-        cardBackground = UIImage(contentsOfFile: Self.url("card").path)
+        cardBackground = UIImage(contentsOfFile: cardURL.path)
+        cardZoom = Self.bounded(UserDefaults.standard.object(forKey: "\(scope).profile.card.zoom") as? Double ?? 1, in: 1...3, fallback: 1)
+        cardOffsetX = Self.bounded(UserDefaults.standard.double(forKey: "\(scope).profile.card.x"), in: -1...1)
+        cardOffsetY = Self.bounded(UserDefaults.standard.double(forKey: "\(scope).profile.card.y"), in: -1...1)
+        cardBlur = Self.bounded(UserDefaults.standard.double(forKey: "\(scope).profile.card.blur"), in: 0...30)
+        cardBackgroundHidden = UserDefaults.standard.bool(forKey: "\(scope).profile.card.hidden")
+    }
+
+    static func bounded(_ value: Double, in range: ClosedRange<Double>, fallback: Double = 0) -> Double {
+        value.isFinite ? min(range.upperBound, max(range.lowerBound, value)) : fallback
     }
 
     func setCardBackground(_ data: Data) {
@@ -36,16 +66,22 @@ final class ProfileAppearanceStore: ObservableObject {
         let scale = min(1, 1600 / max(image.size.width, image.size.height))
         let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
         let rendered = UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
-        try? rendered.jpegData(compressionQuality: 0.88)?.write(to: Self.url("card"), options: .atomic)
+        try? rendered.jpegData(compressionQuality: 0.88)?.write(to: cardURL, options: .atomic)
         cardBackground = rendered
+        cardBackgroundHidden = false
         cardZoom = 1
         cardOffsetX = 0
         cardOffsetY = 0
     }
 
     func resetCardBackground() {
-        try? FileManager.default.removeItem(at: Self.url("card"))
+        try? FileManager.default.removeItem(at: cardURL)
         cardBackground = nil
+        cardBackgroundHidden = true
+        cardZoom = 1
+        cardOffsetX = 0
+        cardOffsetY = 0
+        cardBlur = 0
     }
 
     private static func url(_ name: String) -> URL {
@@ -155,17 +191,121 @@ struct ProfileCardBackgroundView: View {
     let zoom: Double
     let x: Double
     let y: Double
+    var blur: Double = 0
 
     var body: some View {
         GeometryReader { proxy in
+            let zoom = ProfileAppearanceStore.bounded(zoom, in: 1...3, fallback: 1)
+            let scale = max(proxy.size.width / max(1, image.size.width),
+                            proxy.size.height / max(1, image.size.height)) * zoom
+            let width = image.size.width * scale
+            let height = image.size.height * scale
+            let horizontal = ProfileAppearanceStore.bounded(x, in: -1...1)
+            let vertical = ProfileAppearanceStore.bounded(y, in: -1...1)
             Image(uiImage: image)
                 .resizable()
-                .scaledToFill()
-                .frame(width: proxy.size.width, height: proxy.size.height)
-                .scaleEffect(zoom)
-                .offset(x: x * proxy.size.width * 0.25 * zoom, y: y * proxy.size.height * 0.25 * zoom)
-                .clipped()
+                .frame(width: width, height: height)
+                .blur(radius: ProfileAppearanceStore.bounded(blur, in: 0...30), opaque: true)
+                .position(x: proxy.size.width / 2 + horizontal * max(0, width - proxy.size.width) / 2,
+                          y: proxy.size.height / 2 + vertical * max(0, height - proxy.size.height) / 2)
         }
+        .clipped()
+    }
+}
+
+struct ProfileCardBackgroundEditor: View {
+    @ObservedObject var store: ProfileAppearanceStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var item: PhotosPickerItem?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("背景图片") {
+                    PhotosPicker(selection: $item, matching: .images) {
+                        Label("从相册选择图片", systemImage: "photo.on.rectangle")
+                    }
+                    if let image = store.cardBackground {
+                        ProfileCardBackgroundView(image: image, zoom: store.cardZoom,
+                                                  x: store.cardOffsetX, y: store.cardOffsetY, blur: store.cardBlur)
+                            .frame(height: 180)
+                            .clipShape(RoundedRectangle(cornerRadius: 18))
+                        control("模糊", value: $store.cardBlur, range: 0...30)
+                        control("缩放", value: $store.cardZoom, range: 1...3)
+                        control("水平位置", value: $store.cardOffsetX, range: -1...1)
+                        control("垂直位置", value: $store.cardOffsetY, range: -1...1)
+                        Button("还原取景") {
+                            store.cardZoom = 1
+                            store.cardOffsetX = 0
+                            store.cardOffsetY = 0
+                            store.cardBlur = 0
+                        }
+                    }
+                    Button("重置为无背景", role: .destructive) { store.resetCardBackground() }
+                }
+                Section {
+                    Text("图片和取景设置仅保存在本机，调整后自动保存。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("编辑卡片背景")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+            .onChange(of: item) { selected in
+                guard let selected else { return }
+                Task {
+                    if let data = try? await selected.loadTransferable(type: Data.self) { store.setCardBackground(data) }
+                    item = nil
+                }
+            }
+        }
+    }
+
+    private func control(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
+        HStack {
+            Text(title).frame(width: 72, alignment: .leading)
+            Slider(value: value, in: range)
+        }
+    }
+}
+
+private struct EditableProfileCardBackground: ViewModifier {
+    @ObservedObject var store: ProfileAppearanceStore
+    var rendersBackground: Bool
+    var cornerRadius: CGFloat
+    @State private var editing = false
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                if rendersBackground, let image = store.cardBackground, !store.cardBackgroundHidden {
+                    ProfileCardBackgroundView(image: image, zoom: store.cardZoom,
+                                              x: store.cardOffsetX, y: store.cardOffsetY, blur: store.cardBlur)
+                        .overlay(Color.black.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+                        .allowsHitTesting(false)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                Button { editing = true } label: {
+                    Image(systemName: "photo.on.rectangle")
+                        .font(.system(size: 14, weight: .semibold))
+                        .frame(width: 36, height: 36)
+                        .background(.regularMaterial, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("编辑卡片背景")
+                .padding(10)
+            }
+            .sheet(isPresented: $editing) { ProfileCardBackgroundEditor(store: store) }
+    }
+}
+
+extension View {
+    func editableProfileCardBackground(_ platform: String, rendersBackground: Bool = true,
+                                       cornerRadius: CGFloat = 26) -> some View {
+        modifier(EditableProfileCardBackground(store: ProfileAppearanceStore.cardStore(for: platform),
+                                              rendersBackground: rendersBackground, cornerRadius: cornerRadius))
     }
 }
 #endif

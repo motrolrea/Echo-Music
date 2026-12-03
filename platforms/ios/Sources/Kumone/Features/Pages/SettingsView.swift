@@ -778,7 +778,15 @@ struct SettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
 #endif
         .background(settingsPageFill)
+        .onAppear {
+#if os(iOS)
+            CrashCatcher.mark("设置页面 onAppear")
+#endif
+        }
         .onDisappear {
+#if os(iOS)
+            CrashCatcher.mark("设置页面 onDisappear")
+#endif
             expandedSettings.removeAll()
         }
         .sheet(isPresented: $showEqualizer) {
@@ -916,6 +924,9 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Button {
                     guard settingsQuery.isEmpty else { return }
+#if os(iOS)
+                    CrashCatcher.mark("设置模块 \(title) \(isExpanded ? "收起" : "展开请求")")
+#endif
                     withAnimation(.easeInOut(duration: 0.22)) {
                         if expandedSettings.contains(title) {
                             expandedSettings.remove(title)
@@ -958,6 +969,10 @@ struct SettingsView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 14)
                     .padding(.bottom, 16)
+#if os(iOS)
+                    .onAppear { CrashCatcher.mark("设置模块 \(title) onAppear") }
+                    .onDisappear { CrashCatcher.mark("设置模块 \(title) onDisappear") }
+#endif
                 }
             }
             .background {
@@ -1118,10 +1133,15 @@ struct SettingsView: View {
     }
 
     private var backgroundBlurControl: some View {
-        HStack {
+        let radius = backgroundStore.blurRadius
+        let safeRadius = radius.isFinite ? min(max(radius, 0), 24) : 8
+        return HStack {
             Text("背景模糊")
-            Slider(value: $backgroundStore.blurRadius, in: 0...24, step: 1)
-            Text(Int(backgroundStore.blurRadius), format: .number)
+            Slider(value: Binding(
+                get: { safeRadius },
+                set: { backgroundStore.blurRadius = $0 }
+            ), in: 0...24, step: 1)
+            Text(Int(safeRadius), format: .number)
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(width: 24, alignment: .trailing)
