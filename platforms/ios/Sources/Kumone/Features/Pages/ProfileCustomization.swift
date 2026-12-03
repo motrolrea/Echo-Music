@@ -58,7 +58,7 @@ final class ProfileAppearanceStore: ObservableObject {
         cardBackgroundHidden = UserDefaults.standard.bool(forKey: "\(scope).profile.card.hidden")
     }
 
-    static func bounded(_ value: Double, in range: ClosedRange<Double>, fallback: Double = 0) -> Double {
+    nonisolated static func bounded(_ value: Double, in range: ClosedRange<Double>, fallback: Double = 0) -> Double {
         value.isFinite ? min(range.upperBound, max(range.lowerBound, value)) : fallback
     }
 
