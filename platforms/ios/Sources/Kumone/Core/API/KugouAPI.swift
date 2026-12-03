@@ -17,8 +17,8 @@ actor KugouAPI {
         var isVIP: Bool = false
         /// Kugou user grade when the gateway returns it. 0 means unknown.
         var level: Int = 0
-        var fans: Int = 0
-        var follows: Int = 0
+        var fans: Int? = nil
+        var follows: Int? = nil
     }
 
     struct ResolvedAudio: Sendable {
@@ -190,8 +190,8 @@ actor KugouAPI {
             refreshedCookie: nil,
             isVIP: vip > 0,
             level: Self.integer(in: info, keys: ["p_grade", "grade", "user_grade", "level"]) ?? 0,
-            fans: Self.integer(in: info, keys: ["fans", "fan_count", "fans_count"]) ?? 0,
-            follows: Self.integer(in: info, keys: ["follows", "follow_count", "friends"]) ?? 0
+            fans: Self.integer(in: info, keys: ["fans", "fan_count", "fans_count"]),
+            follows: Self.integer(in: info, keys: ["follows", "follow_count", "friends"])
         )
     }
 
@@ -310,8 +310,8 @@ actor KugouAPI {
             ),
             isVIP: vipLevel > 0,
             level: Self.integer(in: info, keys: ["p_grade", "grade", "user_grade", "level"]) ?? 0,
-            fans: Self.integer(in: info, keys: ["fans", "fan_count", "fans_count"]) ?? 0,
-            follows: Self.integer(in: info, keys: ["follows", "follow_count", "friends"]) ?? 0
+            fans: Self.integer(in: info, keys: ["fans", "fan_count", "fans_count"]),
+            follows: Self.integer(in: info, keys: ["follows", "follow_count", "friends"])
         )
     }
 

@@ -27,8 +27,9 @@ final class KugouSessionStore: ObservableObject {
     @Published private(set) var avatarURL: String?
     @Published private(set) var isVIP = false
     @Published private(set) var level = 0
-    @Published private(set) var fans = 0
-    @Published private(set) var follows = 0
+    @Published private(set) var fans: Int?
+    @Published private(set) var follows: Int?
+    @Published private(set) var profileError: String?
     @Published private(set) var sessionRevision = 0
 
     var cookie: String? { storedCookie }
@@ -98,9 +99,13 @@ final class KugouSessionStore: ObservableObject {
 
     func refreshProfile() async {
         guard storedCookie != nil else { return }
+        let revision = sessionRevision
         // The signed gateway needs the registered device id, so register first.
         let storedCookie = (await cookieWithDevice()) ?? self.storedCookie ?? ""
+        guard sessionRevision == revision, self.storedCookie == storedCookie else { return }
         guard let profile = try? await KugouAPI.shared.profile(cookie: storedCookie) else {
+            guard sessionRevision == revision, self.storedCookie == storedCookie else { return }
+            profileError = "账号资料未获取，请刷新或重新登录"
             // The login endpoints can return a valid playback token before
             // usercenter exposes nickname/avatar. Keep the account session and
             // let official playback validate it; a profile timeout must not
@@ -114,6 +119,7 @@ final class KugouSessionStore: ObservableObject {
             sessionRevision &+= 1
             return
         }
+        guard sessionRevision == revision, self.storedCookie == storedCookie else { return }
         profileName = profile.name
         if let avatarURL = profile.avatarURL { self.avatarURL = avatarURL }
         isVIP = profile.isVIP
@@ -150,16 +156,18 @@ final class KugouSessionStore: ObservableObject {
         avatarURL = nil
         isVIP = false
         level = 0
-        fans = 0
-        follows = 0
+        fans = nil
+        follows = nil
+        profileError = nil
         isLoggedIn = false
         sessionRevision &+= 1
     }
 
     private func applyCounts(_ profile: KugouAPI.Profile?) {
         level = profile?.level ?? 0
-        fans = profile?.fans ?? 0
-        follows = profile?.follows ?? 0
+        fans = profile?.fans
+        follows = profile?.follows
+        profileError = profile == nil ? "账号资料未获取，请刷新或重新登录" : nil
     }
 
     private static func hasUsableCredential(_ cookie: String) -> Bool {

@@ -71,7 +71,10 @@ struct LXArtistDetailView: View {
     @StateObject private var model = LXArtistDetailViewModel()
     @EnvironmentObject private var player: PlayerService
 
+    @State private var headerHeight: CGFloat = 0
+
     var body: some View {
+        GeometryReader { geometry in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
                 artistHeader
@@ -110,6 +113,16 @@ struct LXArtistDetailView: View {
             }
             .padding(.vertical, Theme.Layout.contentInset)
         }
+        .background(alignment: .top) {
+            DetailArtworkBackground(
+                url: avatarURL,
+                headerHeight: headerHeight,
+                viewportHeight: geometry.size.height,
+                topInset: geometry.safeAreaInsets.top
+            )
+        }
+        .onPreferenceChange(DetailHeaderHeightKey.self) { headerHeight = $0 }
+        }
         .navigationTitle(artistName)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: "\(source.rawValue)-\(artistID ?? artistName)") {
@@ -139,5 +152,10 @@ struct LXArtistDetailView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, Theme.Layout.contentInset)
+        .background {
+            GeometryReader { header in
+                Color.clear.preference(key: DetailHeaderHeightKey.self, value: header.size.height)
+            }
+        }
     }
 }

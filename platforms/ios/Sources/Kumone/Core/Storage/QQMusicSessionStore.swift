@@ -26,8 +26,9 @@ final class QQMusicSessionStore: ObservableObject {
     /// nil until the membership lookup finishes (or when QQ does not answer).
     @Published private(set) var isVIP: Bool?
     @Published private(set) var level = 0
-    @Published private(set) var fans = 0
-    @Published private(set) var follows = 0
+    @Published private(set) var fans: Int?
+    @Published private(set) var follows: Int?
+    @Published private(set) var profileError: String?
     @Published private(set) var sessionRevision = 0
 
     var cookie: String? { storedCookie }
@@ -109,7 +110,10 @@ final class QQMusicSessionStore: ObservableObject {
 
     func refreshProfile() async {
         guard let storedCookie else { return }
+        let revision = sessionRevision
         guard let profile = try? await QQMusicAPI.shared.profile(cookie: storedCookie) else {
+            guard self.storedCookie == storedCookie, sessionRevision == revision else { return }
+            profileError = "账号资料未获取，请刷新或重新登录"
             // QQ can issue a valid music credential before its legacy profile
             // endpoint is ready. Keep the credential usable for account audio
             // and retry enrichment on the next refresh instead of converting a
@@ -124,6 +128,7 @@ final class QQMusicSessionStore: ObservableObject {
             refreshVIP()
             return
         }
+        guard self.storedCookie == storedCookie, sessionRevision == revision else { return }
         profileName = profile.name
         if let avatarURL = profile.avatarURL { self.avatarURL = avatarURL }
         applyCounts(profile)
@@ -143,16 +148,18 @@ final class QQMusicSessionStore: ObservableObject {
         avatarURL = nil
         isVIP = nil
         level = 0
-        fans = 0
-        follows = 0
+        fans = nil
+        follows = nil
+        profileError = nil
         isLoggedIn = false
         sessionRevision &+= 1
     }
 
     private func applyCounts(_ profile: QQMusicAPI.Profile?) {
         level = profile?.level ?? 0
-        fans = profile?.fans ?? 0
-        follows = profile?.follows ?? 0
+        fans = profile?.fans
+        follows = profile?.follows
+        profileError = profile == nil ? "账号资料未获取，请刷新或重新登录" : nil
     }
 
     private static func hasUsableCredential(_ cookie: String) -> Bool {

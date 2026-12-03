@@ -45,20 +45,33 @@ struct LXPlaylistDetailView: View {
     @StateObject private var favorites = FavoritesStore.shared
     @EnvironmentObject private var player: PlayerService
 
+    @State private var headerHeight: CGFloat = 0
+
     var body: some View {
-        ScrollView {
-            if model.isLoading && model.detail == nil {
-                ProgressView()
-                    .frame(maxWidth: .infinity, minHeight: 360)
-            } else if let errorMessage = model.errorMessage, model.detail == nil {
-                ErrorStateView(message: errorMessage) {
-                    Task { await model.load(source: source, playlistID: playlistID, force: true) }
+        GeometryReader { geometry in
+            ScrollView {
+                if model.isLoading && model.detail == nil {
+                    ProgressView()
+                        .frame(maxWidth: .infinity, minHeight: 360)
+                } else if let errorMessage = model.errorMessage, model.detail == nil {
+                    ErrorStateView(message: errorMessage) {
+                        Task { await model.load(source: source, playlistID: playlistID, force: true) }
+                    }
+                    .frame(minHeight: 360)
+                } else if let detail = model.detail {
+                    detailBody(detail, availableWidth: geometry.size.width)
                 }
-                .frame(minHeight: 360)
-            } else if let detail = model.detail {
-                detailBody(detail)
+                PlayerClearanceSpacer()
             }
-            PlayerClearanceSpacer()
+            .background(alignment: .top) {
+                DetailArtworkBackground(
+                    url: model.detail?.coverURL,
+                    headerHeight: headerHeight,
+                    viewportHeight: geometry.size.height,
+                    topInset: geometry.safeAreaInsets.top
+                )
+            }
+            .onPreferenceChange(DetailHeaderHeightKey.self) { headerHeight = $0 }
         }
         .navigationTitle(model.detail?.name ?? "歌单")
         .navigationBarTitleDisplayMode(.inline)
@@ -67,11 +80,13 @@ struct LXPlaylistDetailView: View {
         }
     }
 
-    private func detailBody(_ detail: LXPlaylistDetail) -> some View {
-        LazyVStack(alignment: .leading, spacing: 20) {
+    private func detailBody(_ detail: LXPlaylistDetail, availableWidth: CGFloat) -> some View {
+        let coverSize = min(142, max(80, (availableWidth - Theme.Layout.contentInset * 2) * 0.38))
+        return LazyVStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .top, spacing: 16) {
                 CachedAsyncImage(url: detail.coverURL?.resizedImageURL(512))
-                    .frame(width: 142, height: 142)
+                    .frame(width: coverSize, height: coverSize)
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 8) {
@@ -98,6 +113,13 @@ struct LXPlaylistDetailView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(4)
                     .padding(.horizontal, Theme.Layout.contentInset)
+            }
+
+            }
+            .background {
+                GeometryReader { header in
+                    Color.clear.preference(key: DetailHeaderHeightKey.self, value: header.size.height)
+                }
             }
 
             if detail.tracks.isEmpty {

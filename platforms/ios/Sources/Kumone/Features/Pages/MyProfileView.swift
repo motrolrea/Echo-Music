@@ -673,10 +673,12 @@ struct MyProfileView: View {
                     vip: kugou.isVIP,
                     brand: "BrandKugou",
                     title: "酷狗音乐",
-                    stats: platformStats(level: kugou.level, playlists: nil, hearts: nil, listens: 0, follows: kugou.follows, fans: kugou.fans)
+                    stats: platformStats(level: kugou.level, playlists: nil, hearts: nil, listens: nil, follows: kugou.follows, fans: kugou.fans)
                 ) { showKugouLogin = true }
-                playlistSectionCard {
-                    PlatformAccountPlaylists(platform: .kg)
+                if kugou.isLoggedIn {
+                    playlistSectionCard {
+                        PlatformAccountPlaylists(platform: .kg)
+                    }
                 }
             case .tx:
                 sessionProfile(
@@ -686,10 +688,13 @@ struct MyProfileView: View {
                     vip: qqMusic.isVIP == true,
                     brand: "BrandQQ",
                     title: "QQ 音乐",
-                    stats: platformStats(level: qqMusic.level, playlists: nil, hearts: nil, listens: 0, follows: qqMusic.follows, fans: qqMusic.fans)
+                    stats: platformStats(level: qqMusic.level, playlists: nil, hearts: nil, listens: nil, follows: qqMusic.follows, fans: qqMusic.fans)
                 ) { showQQMusicLogin = true }
-                playlistSectionCard {
-                    PlatformAccountPlaylists(platform: .tx)
+                if qqMusic.isLoggedIn {
+                    playlistSectionCard {
+                        PlatformAccountPlaylists(platform: .tx)
+                            .padding(.horizontal, 6)
+                    }
                 }
             case .sd:
                 sessionProfile(
@@ -699,10 +704,12 @@ struct MyProfileView: View {
                     vip: qishui.isVIP,
                     brand: "BrandQishui",
                     title: "汽水音乐",
-                    stats: platformStats(level: 0, playlists: nil, hearts: nil, listens: 0, follows: 0, fans: 0)
+                    stats: platformStats(level: 0, playlists: nil, hearts: nil, listens: nil, follows: 0, fans: 0)
                 ) { showQishuiLogin = true }
-                playlistSectionCard {
-                    QishuiAccountLibrary()
+                if qishui.isLoggedIn {
+                    playlistSectionCard {
+                        QishuiAccountLibrary()
+                    }
                 }
             case .mg:
                 miguProfile
@@ -723,8 +730,12 @@ struct MyProfileView: View {
                 VStack(spacing: 10) {
                     HStack(alignment: .center, spacing: 18) {
                         VStack(spacing: 22) {
-                            profileCount("关注", account.profile?.follows ?? 0)
-                            profileCount("歌单", account.userPlaylists.count)
+                            NavigationLink(value: Destination.neteaseSocial(uid: account.profile?.userId ?? 0, kind: .follows)) {
+                                profileCount("关注", account.profile?.follows ?? 0)
+                            }.buttonStyle(.plain)
+                            NavigationLink { AccountPlaylistsView() } label: {
+                                profileCount("歌单", account.userPlaylists.count)
+                            }.buttonStyle(.plain)
                         }
                         .frame(maxWidth: .infinity)
 
@@ -740,8 +751,12 @@ struct MyProfileView: View {
                         .onTapGesture { previewAvatar() }
 
                         VStack(spacing: 22) {
-                            profileCount("粉丝", account.profile?.followeds ?? 0)
-                            profileCount("听歌", account.profile?.listenSongs ?? 0)
+                            NavigationLink(value: Destination.neteaseSocial(uid: account.profile?.userId ?? 0, kind: .fans)) {
+                                profileCount("粉丝", account.profile?.followeds ?? 0)
+                            }.buttonStyle(.plain)
+                            NavigationLink { ListeningRankView() } label: {
+                                profileCount("听歌", account.profile?.listenSongs ?? 0)
+                            }.buttonStyle(.plain)
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -783,20 +798,24 @@ struct MyProfileView: View {
                             .foregroundStyle(.tertiary)
                     }
 
-                    Label("\(account.likedTrackIDs.count) 首红心歌曲", systemImage: "heart.fill")
+                    HStack(spacing: 12) {
+                        NavigationLink(value: Destination.likedSongs) {
+                            Label("\(account.likedTrackIDs.count) 首红心歌曲", systemImage: "heart.fill")
+                        }
                         .font(.caption)
                         .foregroundStyle(Theme.accent)
                         .padding(.vertical, 6)
 
-                    NavigationLink(value: Destination.accountSync) {
-                        Label(account.isLoggedIn ? "账号与同步" : "登录网易云",
-                              systemImage: account.isLoggedIn ? "checkmark.circle.fill" : "person.badge.plus")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 7)
-                            .background(.primary.opacity(0.06), in: Capsule())
+                        NavigationLink(value: Destination.accountSync) {
+                            Label(account.isLoggedIn ? "账号与同步" : "登录网易云",
+                                  systemImage: account.isLoggedIn ? "checkmark.circle.fill" : "person.badge.plus")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 7)
+                                .background(.primary.opacity(0.06), in: Capsule())
+                        }
+                        .buttonStyle(.pressable)
                     }
-                    .buttonStyle(.pressable)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 4)
@@ -812,13 +831,6 @@ struct MyProfileView: View {
                 playlistSectionCard {
                     playlistGroup("收藏的歌单", Array(account.subscribedPlaylists.prefix(8)))
                 }
-                NavigationLink(value: Destination.accountSync) {
-                    Label("查看全部歌单与账号", systemImage: "chevron.right")
-                        .font(.subheadline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                }
-                .buttonStyle(.plain)
             }
         }
         .task {
@@ -865,7 +877,15 @@ struct MyProfileView: View {
                     .foregroundStyle(.secondary)
 
                 if loggedIn, !stats.isEmpty {
-                    profileStatRow(stats)
+                    if brand == "BrandQQ" || brand == "BrandKugou" {
+                        NavigationLink {
+                            ProviderProfileStatusView(platform: brand == "BrandQQ" ? .tx : .kg)
+                        } label: {
+                            profileStatRow(stats)
+                        }.buttonStyle(.plain)
+                    } else {
+                        profileStatRow(stats)
+                    }
                 }
 
                 Button(action: login) {
@@ -1165,14 +1185,14 @@ struct MyProfileView: View {
 
     /// Hide a count the platform did not return. A real zero still shows for
     /// playlists and hearts, which are loaded locally.
-    private func platformStats(level: Int, playlists: Int?, hearts: Int?, listens: Int, follows: Int, fans: Int) -> [ProfileStat] {
+    private func platformStats(level: Int, playlists: Int?, hearts: Int?, listens: Int?, follows: Int?, fans: Int?) -> [ProfileStat] {
         var items: [ProfileStat] = []
         if level > 0 { items.append(.init(title: "等级", value: "Lv.\(level)")) }
         if let playlists { items.append(.init(title: "歌单", value: "\(playlists)")) }
         if let hearts { items.append(.init(title: "红心", value: "\(hearts)")) }
-        if listens > 0 { items.append(.init(title: "听歌", value: "\(listens)")) }
-        if follows > 0 { items.append(.init(title: "关注", value: "\(follows)")) }
-        if fans > 0 { items.append(.init(title: "粉丝", value: "\(fans)")) }
+        items.append(.init(title: "听歌", value: listens.map(String.init) ?? "未获取"))
+        items.append(.init(title: "关注", value: follows.map(String.init) ?? "未获取"))
+        items.append(.init(title: "粉丝", value: fans.map(String.init) ?? "未获取"))
         return items
     }
 

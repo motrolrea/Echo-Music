@@ -41,8 +41,8 @@ actor QQMusicAPI {
         let refreshedCookie: String?
         /// QQ music level when the homepage payload includes it. 0 means unknown.
         var level: Int = 0
-        var fans: Int = 0
-        var follows: Int = 0
+        var fans: Int? = nil
+        var follows: Int? = nil
     }
 
     struct ResolvedAudio: Sendable {
@@ -735,8 +735,8 @@ actor QQMusicAPI {
                 response: response as? HTTPURLResponse
             ),
             level: Self.integer(in: creator, keys: ["lvinfo", "level", "grade"]) ?? 0,
-            fans: Self.integer(in: creator, keys: ["fansnum", "fans", "follower"]) ?? 0,
-            follows: Self.integer(in: creator, keys: ["follownum", "follow", "following"]) ?? 0
+            fans: Self.integer(in: creator, keys: ["fansnum", "fans", "follower"]),
+            follows: Self.integer(in: creator, keys: ["follownum", "follow", "following"])
         )
     }
 

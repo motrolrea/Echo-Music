@@ -65,6 +65,34 @@ enum NeteaseAPI {
         let code: Int
     }
 
+    enum SocialKind: String, Hashable {
+        case follows, fans
+        var title: String { self == .follows ? "关注" : "粉丝" }
+    }
+
+    struct SocialPage {
+        let users: [UserProfile]
+        let hasMore: Bool
+    }
+
+    static func userSocial(uid: Int, kind: SocialKind, offset: Int, limit: Int = 30) async throws -> SocialPage {
+        let path = kind == .follows ? "/user/getfollows/\(uid)" : "/user/getfolloweds/\(uid)"
+        var payload: [String: Any] = ["userId": uid, "offset": offset, "limit": limit, "order": true]
+        if kind == .fans {
+            payload["time"] = "0"
+            payload["getcounts"] = "true"
+        }
+        let data = try await weapiData(path, payload)
+        _ = try client.decoded(CodeOnly.self, from: data)
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rows = root[kind == .follows ? "follow" : "followeds"] as? [[String: Any]] else {
+            throw NeteaseAPIError.business(code: -1, message: "未获取到社交列表")
+        }
+        let users = try JSONDecoder().decode([UserProfile].self, from: JSONSerialization.data(withJSONObject: rows))
+        let more = (root["more"] as? Bool) ?? (root["hasMore"] as? Bool) ?? (users.count == limit)
+        return SocialPage(users: users, hasMore: more && !users.isEmpty)
+    }
+
     // MARK: - Auth
 
     struct QRKeyResponse: Decodable {

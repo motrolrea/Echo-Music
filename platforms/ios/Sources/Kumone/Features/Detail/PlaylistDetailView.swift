@@ -106,12 +106,9 @@ struct PlaylistDetailView: View {
                         if isCompact {
                             compactHeader(detail)
                         } else {
-                            ViewThatFits(in: .horizontal) {
-                                regularHeader(detail)
-                                    .padding(.horizontal, Theme.Layout.contentInset)
-                                    .padding(.top, 16)
-                                compactHeader(detail)
-                            }
+                            regularHeader(detail)
+                                .padding(.horizontal, Theme.Layout.contentInset)
+                                .padding(.top, 16)
                         }
                     }
                     .foregroundStyle(.white)
