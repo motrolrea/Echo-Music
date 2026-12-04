@@ -183,6 +183,11 @@ final class ExploreViewModel: ObservableObject {
                 // The recommendation shelf owns these cards; keeping them out
                 // of the grid avoids rendering the same playlists twice.
                 result = []
+            } else if platform == .sd {
+                // Qishui's playable category surface is song search. Its
+                // playlist search may be unavailable for the same keyword;
+                // never make that secondary request gate the whole category.
+                result = []
             } else if (selectedCategory == "最热" || selectedCategory == "最新") && platform != .wy {
                 result = try await LXCatalogService.sortedSonglists(platform: platform,
                                                                      category: selectedCategory,
@@ -224,7 +229,9 @@ final class ExploreViewModel: ObservableObject {
             page += 1
             hasMore = selectedCategory != "推荐" && result.count >= 30 && page <= 6
             errorMessage = officialPlaylists.isEmpty && playlists.isEmpty && tracks.isEmpty
-                ? "当前平台暂时没有歌单，请切换平台或稍后重试"
+                ? (platform == .sd && selectedCategory != "推荐"
+                   ? "当前分类暂时没有歌曲，请切换分类或稍后重试"
+                   : "当前平台暂时没有歌单，请切换平台或稍后重试")
                 : nil
         } catch {
             guard generation == requestGeneration else { return }
