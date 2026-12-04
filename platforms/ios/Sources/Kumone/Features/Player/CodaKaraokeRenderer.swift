@@ -916,6 +916,7 @@ struct KaraokeLyricLine: PlatformViewRepresentable {
     var color: Color = .white
     var alignment: NSTextAlignment = .left
     var rounded: Bool = false
+    @ObservedObject var lyricsCursor = PlayerService.shared.lyricsCursor
     /// The wipe only advances while this reads true; otherwise the line stays
     /// frozen exactly where it was.
     let playing: Bool
@@ -925,14 +926,14 @@ struct KaraokeLyricLine: PlatformViewRepresentable {
         let view = KaraokeLineView()
         view.update(line: line, words: words, size: size, weight: weight,
                     color: color, alignment: alignment, rounded: rounded,
-                    playing: playing)
+                    playing: playing, syncRevision: lyricsCursor.syncRevision)
         return view
     }
 
     func updateNSView(_ view: KaraokeLineView, context: Context) {
         view.update(line: line, words: words, size: size, weight: weight,
                     color: color, alignment: alignment, rounded: rounded,
-                    playing: playing)
+                    playing: playing, syncRevision: lyricsCursor.syncRevision)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: KaraokeLineView, context: Context) -> CGSize? {
@@ -945,14 +946,14 @@ struct KaraokeLyricLine: PlatformViewRepresentable {
         let view = KaraokeLineView()
         view.update(line: line, words: words, size: size, weight: weight,
                     color: color, alignment: alignment, rounded: rounded,
-                    playing: playing)
+                    playing: playing, syncRevision: lyricsCursor.syncRevision)
         return view
     }
 
     func updateUIView(_ view: KaraokeLineView, context: Context) {
         view.update(line: line, words: words, size: size, weight: weight,
                     color: color, alignment: alignment, rounded: rounded,
-                    playing: playing)
+                    playing: playing, syncRevision: lyricsCursor.syncRevision)
     }
 
     @available(iOS 16.0, *)
@@ -1104,6 +1105,7 @@ private struct KaraokeLineContent {
 final class KaraokeLineView: NSView {
     private var content = KaraokeLineContent()
     private var playing = false
+    private var syncRevision = 0
     private var displayLink: Timer?
     private var lastDraw: CFTimeInterval = 0
 
@@ -1116,10 +1118,12 @@ final class KaraokeLineView: NSView {
 
     func update(line: LyricLine, words: [LyricWord], size: CGFloat,
                 weight: Font.Weight, color: Color, alignment: NSTextAlignment,
-                rounded: Bool, playing: Bool) {
+                rounded: Bool, playing: Bool, syncRevision: Int) {
         let typesettingChanged = content.update(
             line: line, words: words, size: size, weight: weight,
             color: PlatformColor(color), alignment: alignment, rounded: rounded)
+        let syncChanged = syncRevision != self.syncRevision
+        self.syncRevision = syncRevision
         let playingChanged = playing != self.playing
         if playingChanged {
             self.playing = playing
@@ -1130,7 +1134,7 @@ final class KaraokeLineView: NSView {
             }
         }
         // A running display link already redraws whenever the wipe moves.
-        if typesettingChanged || playingChanged || !playing { needsDisplay = true }
+        if typesettingChanged || playingChanged || syncChanged || !playing { needsDisplay = true }
     }
 
     static func fittedSize(line: LyricLine, size: CGFloat, weight: Font.Weight,
@@ -1192,6 +1196,7 @@ private final class KaraokeLineLinkTarget: NSObject {
 final class KaraokeLineView: UIView {
     private var content = KaraokeLineContent()
     private var playing = false
+    private var syncRevision = 0
     private var displayLink: CADisplayLink?
     private var lastDraw: CFTimeInterval = 0
     private let linkTarget = KaraokeLineLinkTarget()
@@ -1224,10 +1229,12 @@ final class KaraokeLineView: UIView {
 
     func update(line: LyricLine, words: [LyricWord], size: CGFloat,
                 weight: Font.Weight, color: Color, alignment: NSTextAlignment,
-                rounded: Bool, playing: Bool) {
+                rounded: Bool, playing: Bool, syncRevision: Int) {
         let typesettingChanged = content.update(
             line: line, words: words, size: size, weight: weight,
             color: PlatformColor(color), alignment: alignment, rounded: rounded)
+        let syncChanged = syncRevision != self.syncRevision
+        self.syncRevision = syncRevision
         let playingChanged = playing != self.playing
         if playingChanged {
             self.playing = playing
@@ -1239,7 +1246,7 @@ final class KaraokeLineView: UIView {
         }
         if typesettingChanged { invalidateIntrinsicContentSize() }
         // Parent updates also carry seeks while this row's display link is stopped.
-        if typesettingChanged || playingChanged || !playing { setNeedsDisplay() }
+        if typesettingChanged || playingChanged || syncChanged || !playing { setNeedsDisplay() }
     }
 
     static func fittedSize(line: LyricLine, size: CGFloat, weight: Font.Weight,

@@ -160,6 +160,13 @@ final class PlaybackClock: ObservableObject {
 @MainActor
 final class LyricsCursor: ObservableObject {
     @Published var activeIndex: Int?
+    /// Seek and track changes must redraw even when the active line index is
+    /// unchanged (a backward seek inside one line is the common case).
+    @Published private(set) var syncRevision = 0
+
+    func markNeedsRedraw() {
+        syncRevision &+= 1
+    }
 }
 
 @MainActor
@@ -1210,6 +1217,18 @@ final class PlayerService: ObservableObject {
 
     func refreshLyricsCursor() {
         updateLyricsCursor(at: lyricReferenceTime)
+        lyricsCursor.markNeedsRedraw()
+    }
+
+    /// While the scrubber is dragged, the engine still reports the old media
+    /// position. Preview the target in both the line cursor and glyph clock.
+    func updateScrubPreview(_ seconds: TimeInterval) {
+        guard seconds.isFinite, seconds >= 0 else { return }
+        let target = min(seconds, duration > 0 ? duration : seconds)
+        progress = target
+        lyricClock.reanchor(to: target, rate: 0)
+        updateLyricsCursor(at: target)
+        lyricsCursor.markNeedsRedraw()
     }
 
     private var realignedLyricsGeneration: Int?
@@ -1301,11 +1320,15 @@ final class PlayerService: ObservableObject {
     /// Chase-style seeking: while one seek is running only the newest target is kept, so scrubbing quickly
     /// never piles up requests on a streaming asset.
     func seek(to seconds: TimeInterval, completion: (@MainActor () -> Void)? = nil) {
+        guard seconds.isFinite, seconds >= 0 else { return }
+        let seconds = duration > 0 ? min(seconds, duration) : seconds
         updateListeningTime()
         listeningAnchor = nil
+        isScrubbing = false
         progress = seconds
         // 引擎要过一会儿才真的跳过去：先让歌词时钟锚在目标时间。
         beginLyricSeek(to: seconds)
+        lyricsCursor.markNeedsRedraw()
         scheduleLyricResync()
         NowPlayingManager.shared.updateElapsed(
             seconds,
@@ -1321,6 +1344,7 @@ final class PlayerService: ObservableObject {
         guard !seekInFlight, let target = queuedSeekTarget else { return }
         queuedSeekTarget = nil
         seekInFlight = true
+        let trackKey = currentTrack?.playbackKey
         let isLocalFile = (engine.currentItem?.asset as? AVURLAsset)?.url.isFileURL ?? false
         // Exact seeks only for local files; streamed ones accept a small tolerance (exact seeks need a
         // full index and can stall for seconds).
@@ -1329,7 +1353,7 @@ final class PlayerService: ObservableObject {
         engine.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                     toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.currentTrack?.playbackKey == trackKey else { return }
                 self.seekInFlight = false
                 if self.queuedSeekTarget == nil {
                     // 引擎报告 seek 完成；用引擎自己报告的位置重锚，而不是想当然地用目标值
@@ -1337,9 +1361,10 @@ final class PlayerService: ObservableObject {
                     if let target = self.pendingLyricSeek {
                         let landed = self.engine.currentTime().seconds
                         let resolved = (landed.isFinite && abs(landed - target) <= 3) ? landed : target
-                        if abs(resolved - target) <= 1.0 { self.clearPendingLyricSeek() }
+                        self.clearPendingLyricSeek()
                         self.lyricClock.reanchor(to: resolved, rate: self.lyricClockRate)
                         self.updateLyricsCursor(at: self.lyricReferenceTime)
+                        self.lyricsCursor.markNeedsRedraw()
                     }
                     self.scheduleLyricResync()
                     let completions = self.queuedSeekCompletions
@@ -1702,6 +1727,12 @@ final class PlayerService: ObservableObject {
         lyricResyncTask?.cancel()
         lyricResyncTask = nil
         clearPendingLyricSeek()
+        // Seek completions belong to the previous AVItem/track. Do not let a
+        // late completion unlock or consume a target for the new song.
+        queuedSeekTarget = nil
+        queuedSeekCompletions = []
+        seekInFlight = false
+        isScrubbing = false
         lyricClock.reanchor(to: progress, rate: 0)
         servedQuality = nil
         servedSourceLabel = nil
@@ -1712,6 +1743,7 @@ final class PlayerService: ObservableObject {
         resetListeningSession()
         isPlaying = true
         lyricsCursor.activeIndex = nil
+        lyricsCursor.markNeedsRedraw()
         // Before the URL is even resolved: holds the bars still rather than
         // letting them fall back to the decorative animation for the moment it
         // takes to find out whether this source can be tapped.

@@ -128,6 +128,9 @@ struct NowPlayingView: View {
             // Pin to the screen width so an intrinsically-wide child can never
             // stretch the ZStack and push the corner overlays off-screen.
             .frame(width: geo.size.width, height: geo.size.height)
+            #if os(iOS)
+            .simultaneousGesture(playerDismissGesture)
+            #endif
             .overlay(alignment: .topLeading) {
                 if !embedded, showsClassicChrome(isCompact: isCompact) || settings.nowPlayingMode == .shelf {
                     Button {
@@ -1513,10 +1516,6 @@ struct NowPlayingView: View {
                 .accessibilityHidden(!showLyricsOnMobile)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .simultaneousGesture(
-                minimalDismissGesture,
-                including: showLyricsOnMobile ? .none : .all
-            )
             .padding(.bottom, 12)
 
             minimalControls
@@ -1559,8 +1558,8 @@ struct NowPlayingView: View {
         showLyricsOnMobile.toggle()
     }
 
-    private var minimalDismissGesture: some Gesture {
-        DragGesture(minimumDistance: 3, coordinateSpace: .global)
+    private var playerDismissGesture: some Gesture {
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
             .onChanged { value in
                 guard let dismissNowPlayingDragAction else { return }
                 let translation = value.translation
@@ -4129,11 +4128,11 @@ struct NowPlayingScrubber: View {
                             isDragging = true
                             player.isScrubbing = true
                             dragProgress = min(max(value.location.x / width, 0), 1) * player.duration
+                            player.updateScrubPreview(dragProgress)
                         }
                         .onEnded { _ in
-                            player.seek(to: dragProgress)
                             isDragging = false
-                            player.isScrubbing = false
+                            player.seek(to: dragProgress)
                         }
                 )
             }

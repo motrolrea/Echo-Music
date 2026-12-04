@@ -1398,13 +1398,33 @@ enum LXCatalogService {
                                   description: $0.description, author: $0.author, source: .sd)
             }
         }
-        let tracks = try await QishuiCatalogService.search(keyword, limit: max(limit, 12), offset: offset)
-        guard !tracks.isEmpty else { return [] }
-        return [
-            LXPlaylistSummary(id: "search:\(keyword)", name: keyword, coverURL: tracks.first?.album.picUrl,
-                              playCount: 0, trackCount: tracks.count, description: "汽水搜索",
-                              author: nil, source: .sd),
-        ]
+        // A keyword can be a valid song category even when Qishui's playlist
+        // index has no match. Keep those songs visible instead of turning the
+        // whole category into an empty "no playlists" error.
+        let tracks = (try? await QishuiCatalogService.search(
+            keyword, limit: max(limit, 12), offset: offset)) ?? []
+        if !tracks.isEmpty {
+            return [
+                LXPlaylistSummary(id: "search:\(keyword)", name: keyword, coverURL: tracks.first?.album.picUrl,
+                                  playCount: 0, trackCount: tracks.count, description: "汽水歌曲搜索",
+                                  author: nil, source: .sd),
+            ]
+        }
+        // Genre chips such as 华语/民谣 may not be indexed as playlists. The
+        // official chart shelves provide a useful, always playable fallback.
+        let charts = (try? await QishuiCatalogService.charts()) ?? []
+        let categoryIndex = ["最热": 0, "最新": 1, "华语": 0, "流行": 0,
+                             "摇滚": 2, "民谣": 0, "电子": 2, "轻音乐": 0,
+                             "说唱": 0, "古典": 2, "影视原声": 0,
+                             "ACG": 0, "古风": 0, "怀旧": 0, "治愈": 0][keyword] ?? 0
+        if let chart = charts.indices.contains(categoryIndex) ? charts[categoryIndex] : charts.first {
+            return [
+                LXPlaylistSummary(id: "top:\(chart.id)", name: chart.name, coverURL: chart.coverURL,
+                                  playCount: 0, trackCount: 0, description: "汽水官方榜单",
+                                  author: "汽水音乐", source: .sd),
+            ]
+        }
+        return []
     }
 
     private static func searchNeteaseSonglists(_ keyword: String, page: Int, limit: Int) async throws -> [LXPlaylistSummary] {

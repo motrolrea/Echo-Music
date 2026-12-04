@@ -22,8 +22,6 @@ struct AccountSyncView: View {
     @State private var records: [PlayRecordItem] = []
     @State private var recordsError: String?
     @State private var showPlaylistPicker = false
-    @State private var isSigningIn = false
-    @AppStorage("moumusic.netease.autoSignIn") private var autoSignIn = true
 
     var body: some View {
         ScrollView {
@@ -40,7 +38,6 @@ struct AccountSyncView: View {
 
                 sectionHeading("同步选项", detail: "按需选择歌单，自动记录有效收听")
                 if account.isLoggedIn {
-                    dailySignInCard
                     cloudPlaylistsCard
                     syncCard
                     recentRecords
@@ -117,45 +114,6 @@ struct AccountSyncView: View {
         .padding(.top, 8)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
-    }
-
-    private var dailySignInCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Toggle(isOn: $autoSignIn) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("每日自动签到")
-                        .font(.subheadline.weight(.semibold))
-                    Text("使用网易云账号每天自动尝试签到")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .tint(Theme.accent)
-            .onChange(of: autoSignIn) { enabled in
-                if enabled { signInToday() }
-            }
-            Divider()
-            Button(action: signInToday) {
-                HStack {
-                    Label("立即签到", systemImage: "calendar.badge.checkmark")
-                    Spacer(minLength: 8)
-                    if isSigningIn { ProgressView() }
-                }
-                .frame(minHeight: 44)
-            }
-            .disabled(isSigningIn)
-        }
-        .padding(16)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
-    private func signInToday() {
-        guard !isSigningIn else { return }
-        isSigningIn = true
-        Task {
-            await account.signInNeteaseToday()
-            isSigningIn = false
-        }
     }
 
     private var platformAccountsCard: some View {

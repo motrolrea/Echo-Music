@@ -328,11 +328,11 @@ struct ScrubberLane: View {
                         isDragging = true
                         player.isScrubbing = true
                         dragProgress = min(max(value.location.x / width, 0), 1) * player.duration
+                        player.updateScrubPreview(dragProgress)
                     }
                     .onEnded { _ in
-                        player.seek(to: dragProgress)
                         isDragging = false
-                        player.isScrubbing = false
+                        player.seek(to: dragProgress)
                     }
             )
         }

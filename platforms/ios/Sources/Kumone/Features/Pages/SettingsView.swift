@@ -128,7 +128,6 @@ struct SettingsView: View {
                         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: options)
                     }
                 Toggle("播放暂停淡入淡出", isOn: $fadeEnabled)
-                NeteaseSignInSettingsView()
                 Toggle("启动时自动播放上次歌曲", isOn: $autoPlayLast)
                 MiniPlayerGestureSettingsView()
                 Toggle("第三方音源播放会员歌时提醒", isOn: $vipReminder)
@@ -1335,17 +1334,6 @@ private struct MiniPlayerGestureSettingsView: View {
     }
 }
 
-private struct NeteaseSignInSettingsView: View {
-    @AppStorage("moumusic.netease.autoSignIn") private var neteaseAutoSignIn = true
-
-    var body: some View {
-        Toggle("网易云每日自动签到", isOn: $neteaseAutoSignIn)
-            .onChange(of: neteaseAutoSignIn) { enabled in
-                guard enabled else { return }
-                Task { await AccountStore.shared.signInNeteaseToday() }
-            }
-    }
-}
 #endif
 
 /// A compact three-way control matching the native settings pattern in the

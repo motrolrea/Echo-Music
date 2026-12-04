@@ -415,9 +415,12 @@ public struct IOSMainWindow: View {
 
                     padSidebarSection("歌单") {
                         padSidebarLink(title: "所有歌单", icon: "music.note.list",
-                                       active: !padShelfActive && selectedTab == .playlists) {
+                                       active: !padShelfActive && selectedTab == .playlists && playlistsPath.isEmpty) {
                             selectedTab = .playlists
                             padShelfActive = false
+                            // Return from a previously opened detail instead of restoring
+                            // that NavigationStack when the section root is selected again.
+                            playlistsPath = NavigationPath()
                         }
                         padSidebarLink(title: "我喜欢的音乐", icon: "heart.fill",
                                        active: false) {
@@ -892,6 +895,7 @@ public struct IOSMainWindow: View {
         tabStack(tab, content)
             .modifier(MiniPlayerAccessoryModifier(
                 isActive: player.hasCurrentTrack && selectedTab == tab,
+                isExploreTab: tab == .explore,
                 hidesPlayer: workoutChrome.active,
                 transitionNamespace: nowPlayingTransition,
                 colorScheme: resolvedColorScheme
@@ -963,6 +967,23 @@ public struct IOSMainWindow: View {
     private var legacyBottomBar: some View {
         if workoutChrome.active {
             EmptyView()
+        } else if isExploreSearchDock {
+            VStack(spacing: 8) {
+                if player.hasCurrentTrack {
+                    IOSMiniPlayerBar(presentation: .legacyOverlay)
+                        .nowPlayingTransitionSource(in: nowPlayingTransition)
+                        .padding(.horizontal, 12)
+                        .transition(.opacity)
+                }
+
+                HStack(spacing: 10) {
+                    collapsedTabBall
+                    exploreExpandedSearchBar
+                }
+                .padding(.horizontal, 18)
+            }
+            .padding(.bottom, 6)
+            .transition(.opacity)
         } else if isBarCollapsed {
             HStack(spacing: 10) {
                 collapsedTabBall
@@ -1047,6 +1068,32 @@ public struct IOSMainWindow: View {
         .accessibilityLabel("搜索")
     }
 
+    /// On Explore the collapsed search ball grows into a wide query affordance.
+    private var exploreExpandedSearchBar: some View {
+        Button {
+            Haptics.tap()
+            NotificationCenter.default.post(name: .exploreFocusSearch, object: nil)
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 17, weight: .semibold))
+                Text("搜索歌曲、歌单或歌手")
+                    .font(.system(size: 14, weight: .medium))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 18)
+            .frame(maxWidth: .infinity)
+            .frame(height: 52)
+            .compatGlass(interactive: true, in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("搜索精选音乐")
+    }
+
     private var currentTabIcon: String {
         barItems.first { $0.tab == selectedTab }?.icon ?? "house"
     }
@@ -1057,6 +1104,10 @@ public struct IOSMainWindow: View {
 
     private var isBarCollapsed: Bool {
         tabBarMinimizes && bottomCollapse.isCollapsed
+    }
+
+    private var isExploreSearchDock: Bool {
+        isBarCollapsed && selectedTab == .explore && !bilibiliChrome
     }
 
     @ViewBuilder
@@ -1271,6 +1322,7 @@ private struct SoftScrollEdgeModifier: ViewModifier {
 @available(iOS 26.0, *)
 private struct MiniPlayerAccessoryModifier: ViewModifier {
     let isActive: Bool
+    let isExploreTab: Bool
     let hidesPlayer: Bool
     let transitionNamespace: Namespace.ID
     let colorScheme: ColorScheme
@@ -1281,7 +1333,10 @@ private struct MiniPlayerAccessoryModifier: ViewModifier {
         content
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if isActive && !hidesPlayer {
-                    IOSMiniPlayerBar(presentation: tabBarMinimizes && bottomCollapse.isCollapsed ? .collapsed : .legacyOverlay)
+                    // Explore keeps the full transport visible while its
+                    // search control expands; other tabs use the compact dock.
+                    let collapsed = tabBarMinimizes && bottomCollapse.isCollapsed && !isExploreTab
+                    IOSMiniPlayerBar(presentation: collapsed ? .collapsed : .legacyOverlay)
                         .nowPlayingTransitionSource(in: transitionNamespace)
                         .environment(\.colorScheme, colorScheme)
                         .padding(.horizontal, 12)
