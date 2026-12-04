@@ -81,41 +81,76 @@ struct LXPlaylistDetailView: View {
     }
 
     private func detailBody(_ detail: LXPlaylistDetail, availableWidth: CGFloat) -> some View {
-        return LazyVStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 20) {
-            DetailRecordWall(
-                coverURL: detail.coverURL?.resizedImageURL(512),
-                artworkURLs: DetailRecordWall.artworkURLs(detail.tracks.map { $0.album.picUrl })
-            )
-            HStack(alignment: .top, spacing: 16) {
+        return LazyVStack(alignment: .leading, spacing: 18) {
+            VStack(spacing: 14) {
+                DetailRecordWall(
+                    coverURL: detail.coverURL?.resizedImageURL(512),
+                    artworkURLs: DetailRecordWall.artworkURLs(detail.tracks.map { $0.album.picUrl })
+                )
 
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(spacing: 7) {
                     Text(detail.name)
-                        .font(.title3.weight(.semibold))
+                        .font(.system(size: 23, weight: .bold))
                         .lineLimit(3)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text([detail.source.displayName, detail.author].compactMap { $0 }.joined(separator: " · "))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.white.opacity(0.72))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
                     if detail.trackCount > 0 {
                         Text("\(detail.tracks.count) / \(detail.trackCount) 首")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
+                            .font(.system(size: 11.5))
+                            .foregroundColor(.white.opacity(0.62))
                     }
                 }
-                Spacer(minLength: 0)
-                favoriteButton(detail)
-            }
-            .padding(.horizontal, Theme.Layout.contentInset)
+                .padding(.horizontal, 24)
 
-            if let description = detail.description, !description.isEmpty {
-                Text(description)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(4)
-                    .padding(.horizontal, Theme.Layout.contentInset)
-            }
+                HStack(spacing: 16) {
+                    Button {
+                        player.play(tracks: detail.tracks.shuffled(), source: .none,
+                                    context: .recents)
+                    } label: {
+                        Image(systemName: "shuffle")
+                            .detailCircleSurface()
+                    }
+                    .buttonStyle(.pressable)
+                    .accessibilityLabel("随机播放")
 
+                    Button {
+                        player.play(tracks: detail.tracks, source: .none,
+                                    context: .recents)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "play.fill")
+                            Text("播放")
+                        }
+                        .detailPlayPill()
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.pressable)
+                    .accessibilityLabel("播放全部 \(detail.tracks.count) 首")
+
+                    favoriteButton(detail)
+                }
+                .frame(maxWidth: 430)
+                .padding(.horizontal, 20)
+                .frame(maxWidth: .infinity)
+
+                if let description = detail.description, !description.isEmpty {
+                    Text(description)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.white.opacity(0.68))
+                        .lineLimit(3)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 28)
+                }
             }
+            .frame(maxWidth: .infinity)
+            .foregroundStyle(.white)
+            .environment(\.colorScheme, .dark)
+            .padding(.bottom, 8)
             .background {
                 GeometryReader { header in
                     Color.clear.preference(key: DetailHeaderHeightKey.self, value: header.size.height)
@@ -126,25 +161,28 @@ struct LXPlaylistDetailView: View {
                 EmptyStateView(icon: "music.note.list", title: "歌单暂无歌曲")
                     .frame(minHeight: 240)
             } else {
-                HStack {
-                    Text("歌曲")
-                        .font(.headline)
-                    Spacer()
-                    Button {
-                        player.play(tracks: detail.tracks, source: .none,
-                                    context: .recents)
-                    } label: {
-                        Label("播放全部", systemImage: "play.fill")
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("歌曲")
+                            .font(.headline)
+                        Text("\(detail.tracks.count)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .frame(minHeight: 44)
-                }
-                .padding(.horizontal, Theme.Layout.contentInset)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 16)
 
-                TrackListView(tracks: detail.tracks)
-                    .padding(.horizontal, Theme.Layout.contentInset - 10)
+                    TrackListView(tracks: detail.tracks)
+                        .padding(.horizontal, 6)
+                        .padding(.bottom, 10)
+                }
+                .detailContentCard()
+                .padding(.horizontal, 12)
             }
         }
+        .frame(maxWidth: availableWidth > 0 ? min(780, availableWidth) : 780)
+        .frame(maxWidth: .infinity)
         .padding(.vertical, Theme.Layout.contentInset)
     }
 
@@ -163,11 +201,8 @@ struct LXPlaylistDetailView: View {
             )
             ToastCenter.shared.show(added ? "已收藏歌单到本地" : "已取消本地歌单收藏")
         } label: {
-            Image(systemName: isFavorite ? "bookmark.fill" : "bookmark")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(Theme.accent)
-                .frame(width: 44, height: 44)
-                .background(.primary.opacity(0.07), in: Circle())
+            Image(systemName: isFavorite ? "star.fill" : "star")
+                .detailCircleSurface()
         }
         .buttonStyle(.pressable)
         .accessibilityLabel(isFavorite ? "取消本地歌单收藏" : "收藏歌单到本地")

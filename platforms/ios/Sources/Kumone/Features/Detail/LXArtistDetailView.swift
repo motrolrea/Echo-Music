@@ -91,27 +91,37 @@ struct LXArtistDetailView: View {
                     EmptyStateView(icon: "person.crop.circle", title: "该音源没有返回此歌手的歌曲")
                         .frame(minHeight: 280)
                 } else {
-                    HStack {
-                        Text("歌曲")
-                            .font(.headline)
-                        Spacer()
-                        Button {
-                            player.play(tracks: model.tracks, source: .none)
-                        } label: {
-                            Label("播放全部", systemImage: "play.fill")
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("热门歌曲")
+                                .font(.headline)
+                            Text("\(model.tracks.count)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button {
+                                player.play(tracks: model.tracks, source: .none)
+                            } label: {
+                                Label("播放全部", systemImage: "play.fill")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            .buttonStyle(.bordered)
+                            .frame(minHeight: 36)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .frame(minHeight: 44)
-                    }
-                    .padding(.horizontal, Theme.Layout.contentInset)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 16)
 
-                    TrackListView(tracks: model.tracks)
-                        .padding(.horizontal, Theme.Layout.contentInset - 10)
+                        TrackListView(tracks: model.tracks)
+                            .padding(.horizontal, 6)
+                            .padding(.bottom, 10)
+                    }
+                    .detailContentCard()
+                    .padding(.horizontal, 12)
                 }
 
                 PlayerClearanceSpacer()
             }
-            .padding(.vertical, Theme.Layout.contentInset)
+            .padding(.bottom, Theme.Layout.contentInset)
         }
         .background(alignment: .top) {
             DetailArtworkBackground(
@@ -131,23 +141,67 @@ struct LXArtistDetailView: View {
     }
 
     private var artistHeader: some View {
-        VStack(spacing: 16) {
-            DetailRecordWall(
-                coverURL: avatarURL?.resizedImageURL(512),
-                artworkURLs: DetailRecordWall.artworkURLs(model.tracks.map { $0.album.picUrl })
-            )
+        VStack(spacing: 0) {
+            ZStack {
+                LinearGradient(colors: [
+                    Color(red: 0.20, green: 0.25, blue: 0.29),
+                    Color.black.opacity(0.28)
+                ], startPoint: .top, endPoint: .bottom)
 
-            VStack(spacing: 6) {
-                Text(artistName)
-                    .font(.title3.weight(.semibold))
-                    .lineLimit(2)
-                Text(source.displayName)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                Image(systemName: "music.note")
+                    .font(.system(size: 64, weight: .light))
+                    .foregroundColor(.white.opacity(0.65))
+
+                CachedAsyncImage(url: avatarURL?.resizedImageURL(1024), animated: false) {
+                    Color.clear
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+                .overlay(Color.black.opacity(0.12))
+                .mask {
+                    LinearGradient(stops: [
+                        .init(color: .white, location: 0),
+                        .init(color: .white, location: 0.62),
+                        .init(color: .clear, location: 1)
+                    ], startPoint: .top, endPoint: .bottom)
+                }
             }
-            Spacer(minLength: 0)
+            .frame(height: 400)
+            .frame(maxWidth: 820)
+            .clipped()
+
+            VStack(spacing: 8) {
+                Text(artistName)
+                    .font(.system(size: 28, weight: .bold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                Text(source.displayName)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(.white.opacity(0.72))
+                if !model.tracks.isEmpty {
+                    Text("\(model.tracks.count) 首歌曲")
+                        .font(.system(size: 12))
+                        .foregroundColor(.white.opacity(0.64))
+                }
+
+                Button {
+                    player.play(tracks: model.tracks, source: .none)
+                } label: {
+                    Label("播放热门", systemImage: "play.fill")
+                        .detailPlayPill(expanded: false)
+                }
+                .buttonStyle(.pressable)
+                .disabled(model.tracks.isEmpty)
+                .padding(.top, 8)
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 18)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 620)
         }
-        .padding(.horizontal, Theme.Layout.contentInset)
+        .frame(maxWidth: .infinity)
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
         .background {
             GeometryReader { header in
                 Color.clear.preference(key: DetailHeaderHeightKey.self, value: header.size.height)

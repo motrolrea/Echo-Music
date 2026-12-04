@@ -1,4 +1,9 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 @MainActor
 final class ExploreViewModel: ObservableObject {
@@ -233,6 +238,17 @@ struct ExploreView: View {
     /// 底栏收起后，搜索小球打开的就是这套精选搜索，不再依赖被挡住的顶栏搜索条。
     @State private var ballSearchPresented = false
     @FocusState private var searchFocused: Bool
+    @FocusState private var ballSearchFocused: Bool
+    @State private var ballSearchDidFocus = false
+    @State private var hotKeywords: [String] = []
+    @State private var hotKeywordsLoading = false
+    @State private var hotKeywordsLoaded = false
+    @State private var hotKeywordsUnavailable = false
+    @State private var hotKeywordsTask: Task<Void, Never>?
+    @State private var searchError: String?
+    @State private var remotePlaylists: [LXPlaylistSummary] = []
+    @State private var searchedQuery = ""
+    @State private var searchedPlatform: LXCatalogPlatform?
 
     var body: some View {
         ScrollView {
@@ -241,10 +257,10 @@ struct ExploreView: View {
                 platformPicker
 #endif
                 categoryChips
-                if playlistQueryTrimmed.isEmpty, searchFocused, !searchHistory.isEmpty {
-                    searchHistoryRow
-                }
 
+                if playlistQueryTrimmed.isEmpty, searchFocused {
+                    exploreSearchLanding(compact: true, focused: $searchFocused)
+                } else if playlistQueryTrimmed.isEmpty {
                 if model.isLoading && model.officialPlaylists.isEmpty && model.playlists.isEmpty && model.tracks.isEmpty {
                     ProgressView()
                         .frame(maxWidth: .infinity, minHeight: 300)
@@ -255,10 +271,9 @@ struct ExploreView: View {
                     }
                     .frame(minHeight: 300)
                 } else {
-                    if (model.platform == .sd && playlistQueryTrimmed.isEmpty)
-                        || !filteredOfficial.isEmpty || (!playlistQueryTrimmed.isEmpty && !songResults.isEmpty) || (playlistQueryTrimmed.isEmpty && !model.tracks.isEmpty) {
+                    if model.platform == .sd || !filteredOfficial.isEmpty || !model.tracks.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
-                    if model.platform == .sd, playlistQueryTrimmed.isEmpty {
+                    if model.platform == .sd {
                         // 汽水场景用封面轮播卡片，和推荐页保持一致；卡片下不再显示「汽水音乐」。
                         QishuiSceneRadio(title: "汽水场景")
                     } else if !filteredOfficial.isEmpty {
@@ -277,21 +292,7 @@ struct ExploreView: View {
                         }
                     }
 
-                    if !playlistQueryTrimmed.isEmpty, !songResults.isEmpty {
-                        HStack(alignment: .center, spacing: 10) {
-                            Text("歌曲")
-                                .font(.title2.weight(.semibold))
-                            Spacer(minLength: 0)
-                            #if os(iOS)
-                            TrackBatchDownloadButton(tracks: songResults)
-                            #endif
-                        }
-                        .padding(.horizontal, Theme.Layout.contentInset)
-                        TrackListView(tracks: songResults, showsSummary: false, showsBatchDownload: false)
-                            .padding(.horizontal, Theme.Layout.contentInset - 10)
-                    }
-
-                    if playlistQueryTrimmed.isEmpty, !model.tracks.isEmpty {
+                    if !model.tracks.isEmpty {
                         HStack(alignment: .center, spacing: 10) {
                             Text(model.platform == .sd ? "汽水推荐歌曲" : "\(model.platform.displayName) 热门歌曲")
                                 .font(.title2.weight(.semibold))
@@ -307,18 +308,11 @@ struct ExploreView: View {
                     }
 
                     // 汽水没有歌单广场：精选页用官方搜索补两条风格内容。
-                    if playlistQueryTrimmed.isEmpty, model.platform == .sd {
+                    if model.platform == .sd {
                         QishuiDiscoverySection(keyword: "华语", title: "华语精选")
                         QishuiDiscoverySection(keyword: "新歌", title: "新歌速递")
                     }
                         }
-                    }
-
-                    if !playlistQueryTrimmed.isEmpty, filteredOfficial.isEmpty, filteredPlaylists.isEmpty, songResults.isEmpty {
-                        Text(songSearchTask == nil ? "没有匹配的歌曲或歌单" : "正在搜索…")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, minHeight: 120)
                     }
 
                     CardGrid {
@@ -350,18 +344,26 @@ struct ExploreView: View {
                             .onAppear { Task { await model.loadMore() } }
                     }
                 }
+                } else {
+                    exploreSearchResults
+                }
 
                 PlayerClearanceSpacer()
             }
             .modifier(BeansScrollCollapseTracker())
         }
         .coordinateSpace(name: BeansScrollCollapse.coordinateSpace)
+        .modifier(ExploreKeyboardDismissModifier(onDrag: dismissSearchKeyboard))
         .onReceive(NotificationCenter.default.publisher(for: .exploreFocusSearch)) { _ in
-            // 精选页下滑后点搜索小球：底栏保持收起，弹出和顶栏同一套搜索。
+            // 精选页下滑后点搜索小球：打开和顶栏共用查询/结果的独立全屏搜索。
+            searchFocused = false
+            ballSearchDidFocus = false
             ballSearchPresented = true
         }
-        .sheet(isPresented: $ballSearchPresented, onDismiss: {
-            searchFocused = false
+        .fullScreenCover(isPresented: $ballSearchPresented, onDismiss: {
+            ballSearchFocused = false
+            ballSearchDidFocus = false
+            resignKeyboard()
         }) {
             exploreBallSearch
         }
@@ -428,85 +430,65 @@ struct ExploreView: View {
             model.refreshCurrent()
         }
         .onDisappear {
-            songSearchTask?.cancel()
-            songSearchTask = nil
-            playlistQuery = ""
-            songResults = []
             searchFocused = false
         }
         .onChange(of: playlistQuery) { _ in scheduleSongSearch() }
         .onChange(of: model.platform) { _ in scheduleSongSearch() }
     }
 
-    /// 搜索小球里的界面，和顶栏搜索条用同一套歌曲 / 歌单搜索。
-    /// 半屏占屏幕 90%。系统小横条太贴顶，改成自己留出上下间距。
+    /// 独立搜索页与顶栏共用 `playlistQuery`、歌曲结果和同一个延迟搜索任务。
     private var exploreBallSearch: some View {
         NavigationStack {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
-                    Capsule()
-                        .fill(Color.secondary.opacity(0.45))
-                        .frame(width: 36, height: 5)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 6)
-                        .padding(.bottom, 4)
-                    exploreSearchField(interactive: true, showsClear: true)
-                        .padding(.horizontal, Theme.Layout.contentInset)
-                    if playlistQueryTrimmed.isEmpty, !searchHistory.isEmpty {
-                        searchHistoryRow
-                    }
-                    if !playlistQueryTrimmed.isEmpty, !songResults.isEmpty {
-                        HStack(alignment: .center, spacing: 10) {
-                            Text("歌曲")
-                                .font(.title2.weight(.semibold))
-                            Spacer(minLength: 0)
-                            #if os(iOS)
-                            TrackBatchDownloadButton(tracks: songResults)
-                            #endif
+            ZStack {
+                stableSearchBackground.ignoresSafeArea()
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 18) {
+                        if playlistQueryTrimmed.isEmpty {
+                            exploreSearchLanding(compact: false, focused: $ballSearchFocused)
+                        } else {
+                            exploreSearchResults
                         }
-                        .padding(.horizontal, Theme.Layout.contentInset)
-                        TrackListView(tracks: songResults, showsSummary: false, showsBatchDownload: false)
-                            .padding(.horizontal, Theme.Layout.contentInset - 10)
+                        PlayerClearanceSpacer()
                     }
-                    if !filteredOfficial.isEmpty || !filteredPlaylists.isEmpty {
-                        CardGrid {
-                            ForEach(filteredOfficial + filteredPlaylists) { playlist in
-                                NavigationLink(value: Destination.lxPlaylist(source: playlist.source, id: playlist.id)) {
-                                    CoverCardBody(
-                                        coverURL: playlist.coverURL?.resizedImageURL(384),
-                                        title: playlist.name,
-                                        subtitle: playlist.author ?? "",
-                                        playCount: playlist.playCount
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, Theme.Layout.contentInset)
-                    }
-                    if !playlistQueryTrimmed.isEmpty, filteredOfficial.isEmpty, filteredPlaylists.isEmpty, songResults.isEmpty {
-                        Text(songSearchTask == nil ? "没有匹配的歌曲或歌单" : "正在搜索…")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, minHeight: 120)
-                    }
+                    .padding(.top, 8)
+                }
+                .modifier(ExploreKeyboardDismissModifier(onDrag: dismissSearchKeyboard))
+            }
+            .navigationTitle("搜索")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { closeBallSearch() }
+                        .font(.system(size: 15, weight: .medium))
+                }
+                ToolbarItem(placement: .principal) {
+                    exploreSearchField(interactive: true, showsClear: true, focused: $ballSearchFocused)
+                        .frame(minWidth: 210, maxWidth: 360)
                 }
             }
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
-            .hideNavigationBarCompat()
+            .appDestinations()
         }
-        .presentationDetents([.fraction(0.9)])
-        .presentationDragIndicator(.hidden)
-        .onAppear { searchFocused = true }
+        .onAppear {
+            loadHotKeywordsIfNeeded()
+            guard !ballSearchDidFocus else { return }
+            ballSearchDidFocus = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                guard ballSearchPresented else { return }
+                ballSearchFocused = true
+            }
+        }
+        .onDisappear {
+            ballSearchFocused = false
+            resignKeyboard()
+        }
     }
 
     private var exploreSearchBar: some View {
-        exploreSearchField(interactive: !bottomCollapse.isCollapsed, showsClear: true)
+        exploreSearchField(interactive: !bottomCollapse.isCollapsed, showsClear: true, focused: $searchFocused)
             .frame(minWidth: 210)
     }
 
-    private func exploreSearchField(interactive: Bool, showsClear: Bool) -> some View {
+    private func exploreSearchField(interactive: Bool, showsClear: Bool, focused: FocusState<Bool>.Binding) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 15, weight: .semibold))
@@ -515,12 +497,15 @@ struct ExploreView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 16))
                 .submitLabel(.search)
-                .focused($searchFocused)
+                .focused(focused)
                 .onSubmit { rememberSearch() }
             if showsClear, !playlistQuery.isEmpty {
                 Button {
                     playlistQuery = ""
                     songResults = []
+                    remotePlaylists = []
+                    searchError = nil
+                    focused.wrappedValue = true
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 16))
@@ -531,14 +516,32 @@ struct ExploreView: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 36)
+        .frame(height: 38)
         .frame(maxWidth: .infinity)
+        // 焦点变化只改变键盘，不切换材质、色彩方案或背景，避免键盘明暗闪变。
         .background(.ultraThinMaterial, in: Capsule())
-        .overlay { Capsule().strokeBorder(.white.opacity(0.35), lineWidth: 0.8) }
+        .background(searchFieldBackgroundColor, in: Capsule())
+        .overlay { Capsule().strokeBorder(.white.opacity(0.22), lineWidth: 0.8) }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("搜索歌曲和歌单")
         .opacity(interactive ? 1 : 0)
         .allowsHitTesting(interactive)
+    }
+
+    private var stableSearchBackground: Color {
+#if os(iOS)
+        Color(uiColor: .systemBackground)
+#else
+        Color(nsColor: .windowBackgroundColor)
+#endif
+    }
+
+    private var searchFieldBackgroundColor: Color {
+#if os(iOS)
+        Color(uiColor: .secondarySystemBackground).opacity(0.72)
+#else
+        Color(nsColor: .controlBackgroundColor).opacity(0.72)
+#endif
     }
 
     private var barPlatform: LXCatalogPlatform {
@@ -563,13 +566,279 @@ struct ExploreView: View {
             || (playlist.author?.localizedCaseInsensitiveContains(playlistQueryTrimmed) ?? false)
     }
 
-    private var searchHistoryRow: some View {
+    @ViewBuilder
+    private func exploreSearchLanding(compact: Bool, focused: FocusState<Bool>.Binding) -> some View {
+        VStack(alignment: .leading, spacing: 20) {
+            if !searchHistory.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Label("搜索历史", systemImage: "clock.arrow.circlepath")
+                            .font(.headline)
+                        Spacer()
+                        Button("清空") {
+                            searchHistory = ExploreSearchHistory.clear()
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    }
+                    if compact {
+                        searchHistoryRow(focused: focused)
+                    } else {
+                        ExploreChipFlow(items: searchHistory) { item in
+                            HStack(spacing: 5) {
+                                Button {
+                                    applySearchKeyword(item, focused: focused)
+                                } label: {
+                                    Text(item)
+                                        .lineLimit(1)
+                                }
+                                .buttonStyle(.plain)
+                                Button {
+                                    deleteSearchHistory(item)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.caption2.weight(.bold))
+                                        .frame(width: 22, height: 22)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("删除 \(item)")
+                            }
+                            .font(.system(size: 13, weight: .medium))
+                            .padding(.leading, 12)
+                            .padding(.trailing, 6)
+                            .frame(minHeight: 36)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                        }
+                    }
+                }
+            }
+
+            if !compact {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Label("分类快捷入口", systemImage: "square.grid.2x2")
+                            .font(.headline)
+                        Spacer()
+                        HStack(spacing: 5) {
+                            PlatformGlyph(platform: model.platform, contentMode: .fill)
+                                .frame(width: 18, height: 18)
+                                .clipShape(Circle())
+                            Text(model.platform.displayName)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    ExploreChipFlow(items: Array(ExploreViewModel.categories.prefix(8))) { category in
+                        Button {
+                            selectSearchCategory(category)
+                        } label: {
+                            Text(category)
+                                .font(.system(size: 13, weight: .medium))
+                                .padding(.horizontal, 13)
+                                .frame(minHeight: 36)
+                                .background(model.selectedCategory == category
+                                            ? Theme.accent.opacity(0.16)
+                                            : Color.primary.opacity(0.06), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label("热门搜索", systemImage: "flame.fill")
+                        .font(.headline)
+                    Spacer()
+                    if hotKeywordsLoading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("网易云热搜")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if !hotKeywords.isEmpty {
+                    ExploreChipFlow(items: Array(hotKeywords.prefix(12))) { keyword in
+                        Button {
+                            applySearchKeyword(keyword, focused: focused)
+                        } label: {
+                            Text(keyword)
+                                .font(.system(size: 13, weight: .medium))
+                                .lineLimit(1)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 36)
+                                .background(Color.primary.opacity(0.06), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else if hotKeywordsUnavailable, !model.officialPlaylists.isEmpty {
+                    Text("热搜暂不可用，试试官方推荐歌单")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    ExploreChipFlow(items: Array(model.officialPlaylists.prefix(6).map(\.name))) { keyword in
+                        Button {
+                            applySearchKeyword(keyword, focused: focused)
+                        } label: {
+                            Text(keyword)
+                                .font(.system(size: 13, weight: .medium))
+                                .lineLimit(1)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 36)
+                                .background(Color.primary.opacity(0.06), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else if !hotKeywordsLoading {
+                    Text("暂时没有获取到热搜词")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.horizontal, Theme.Layout.contentInset)
+        .padding(.vertical, compact ? 2 : 6)
+        .onAppear(perform: loadHotKeywordsIfNeeded)
+    }
+
+    private var exploreSearchResults: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 8) {
+                Text("搜索结果")
+                    .font(.title2.weight(.semibold))
+                Text(searchedQuery.isEmpty ? playlistQueryTrimmed : searchedQuery)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Text(model.platform.displayName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, Theme.Layout.contentInset)
+
+            if songSearchTask != nil && songResults.isEmpty && displayedSearchPlaylists.isEmpty {
+                searchLoadingState("正在搜索歌曲和歌单…")
+            } else if let searchError, songResults.isEmpty && displayedSearchPlaylists.isEmpty {
+                ErrorStateView(message: searchError) { scheduleSongSearch(force: true) }
+                    .frame(minHeight: 240)
+            } else if songResults.isEmpty && displayedSearchPlaylists.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 34))
+                        .foregroundStyle(.tertiary)
+                    Text("没有匹配的歌曲或歌单")
+                        .font(.headline)
+                    Text("换个关键词，或切换平台后再试")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 220)
+                .padding(.horizontal, Theme.Layout.contentInset)
+            }
+
+            if songSearchTask == nil && songResults.isEmpty && !displayedSearchPlaylists.isEmpty {
+                Text("没有找到相关歌曲")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, Theme.Layout.contentInset)
+            }
+
+            if !songResults.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .center, spacing: 10) {
+                        Text("歌曲")
+                            .font(.headline)
+                        Text("\(songResults.count) 首")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        #if os(iOS)
+                        TrackBatchDownloadButton(tracks: songResults)
+                        #endif
+                    }
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                    TrackListView(tracks: songResults, showsSummary: false, showsBatchDownload: false)
+                        .padding(.horizontal, Theme.Layout.contentInset - 10)
+                }
+            }
+
+            if songSearchTask != nil && (!songResults.isEmpty || !displayedSearchPlaylists.isEmpty) {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在更新搜索结果…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, Theme.Layout.contentInset)
+            }
+
+            if !displayedSearchPlaylists.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 8) {
+                        Text("歌单")
+                            .font(.headline)
+                        Text("\(displayedSearchPlaylists.count) 个")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, Theme.Layout.contentInset)
+
+                    CardGrid {
+                        ForEach(displayedSearchPlaylists) { playlist in
+                            NavigationLink(value: Destination.lxPlaylist(source: playlist.source, id: playlist.id)) {
+                                CoverCardBody(
+                                    coverURL: playlist.coverURL?.resizedImageURL(384),
+                                    title: playlist.name,
+                                    subtitle: playlist.author ?? "",
+                                    playCount: playlist.playCount
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                }
+            } else if songSearchTask == nil && !searchedQuery.isEmpty {
+                HStack(spacing: 7) {
+                    Image(systemName: "music.note.list")
+                    Text("没有找到相关歌单")
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, Theme.Layout.contentInset)
+            }
+        }
+    }
+
+    private var displayedSearchPlaylists: [LXPlaylistSummary] {
+        var seen = Set<String>()
+        let local = (filteredOfficial + filteredPlaylists).filter {
+            seen.insert("\($0.source.rawValue)|\($0.id)").inserted
+        }
+        return local + remotePlaylists.filter {
+            seen.insert("\($0.source.rawValue)|\($0.id)").inserted
+        }
+    }
+
+    private func searchLoadingState(_ text: String) -> some View {
+        VStack(spacing: 14) {
+            ProgressView()
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, minHeight: 200)
+    }
+
+    private func searchHistoryRow(focused: FocusState<Bool>.Binding) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(searchHistory, id: \.self) { item in
                     Button {
-                        playlistQuery = item
-                        rememberSearch()
+                        applySearchKeyword(item, focused: focused)
                     } label: {
                         Text(item)
                             .font(.system(size: 13, weight: .medium))
@@ -581,8 +850,50 @@ struct ExploreView: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, Theme.Layout.contentInset)
         }
+    }
+
+    private func applySearchKeyword(_ keyword: String, focused: FocusState<Bool>.Binding) {
+        let value = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return }
+        focused.wrappedValue = false
+        playlistQuery = value
+        rememberSearch()
+        scheduleSongSearch(force: true)
+    }
+
+    private func deleteSearchHistory(_ item: String) {
+        searchHistory = ExploreSearchHistory.remove(item)
+    }
+
+    private func selectSearchCategory(_ category: String) {
+        closeBallSearch()
+        playlistQuery = ""
+        searchFocused = false
+        model.select(category)
+    }
+
+    private func closeBallSearch() {
+        ballSearchFocused = false
+        searchFocused = false
+        resignKeyboard()
+        ballSearchPresented = false
+    }
+
+    private func dismissSearchKeyboard() {
+        guard searchFocused || ballSearchFocused else { return }
+        searchFocused = false
+        ballSearchFocused = false
+        resignKeyboard()
+    }
+
+    private func resignKeyboard() {
+#if os(iOS)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                        to: nil, from: nil, for: nil)
+#elseif os(macOS)
+        NSApp.keyWindow?.makeFirstResponder(nil)
+#endif
     }
 
     private func rememberSearch() {
@@ -591,23 +902,64 @@ struct ExploreView: View {
         searchHistory = ExploreSearchHistory.remember(query)
     }
 
-    private func scheduleSongSearch() {
+    private func scheduleSongSearch(force: Bool = false) {
         songSearchTask?.cancel()
         let query = playlistQueryTrimmed
         let platform = model.platform
         guard !query.isEmpty else {
             songResults = []
+            remotePlaylists = []
+            searchedQuery = ""
+            searchedPlatform = nil
+            searchError = nil
             songSearchTask = nil
             return
         }
+        if !force, searchedQuery == query, searchedPlatform == platform,
+           !songResults.isEmpty || !remotePlaylists.isEmpty {
+            return
+        }
+        searchedQuery = query
+        searchedPlatform = platform
+        searchError = nil
+        songResults = []
+        remotePlaylists = []
         songSearchTask = Task {
             try? await Task.sleep(nanoseconds: 350_000_000)
             guard !Task.isCancelled else { return }
-            let tracks = (try? await LXCatalogService.search(query, platform: platform, page: 1, limit: 20)) ?? []
-            guard !Task.isCancelled else { return }
-            songResults = tracks
+            async let songs = LXCatalogService.search(query, platform: platform, page: 1, limit: 20)
+            async let playlists = LXCatalogService.searchSonglists(query, platform: platform, page: 1, limit: 30)
+            let trackResult = try? await songs
+            let playlistResult = try? await playlists
+            guard !Task.isCancelled, playlistQueryTrimmed == query, model.platform == platform else { return }
+            songResults = trackResult ?? []
+            remotePlaylists = playlistResult ?? []
+            if trackResult == nil && playlistResult == nil {
+                searchError = "搜索请求失败，请检查网络后重试"
+            }
             songSearchTask = nil
-            if !tracks.isEmpty { rememberSearch() }
+            if !(trackResult ?? []).isEmpty || !(playlistResult ?? []).isEmpty {
+                rememberSearch()
+            }
+        }
+    }
+
+    private func loadHotKeywordsIfNeeded() {
+        guard !hotKeywordsLoaded, !hotKeywordsLoading else { return }
+        hotKeywordsLoading = true
+        hotKeywordsTask = Task {
+            let words = (try? await LXCatalogService.hotKeywords(platform: .wy)) ?? []
+            guard !Task.isCancelled else { return }
+            var seen = Set<String>()
+            hotKeywords = words
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty && seen.insert($0.localizedLowercase).inserted }
+                .prefix(12)
+                .map { $0 }
+            hotKeywordsLoaded = true
+            hotKeywordsUnavailable = hotKeywords.isEmpty
+            hotKeywordsLoading = false
+            hotKeywordsTask = nil
         }
     }
 
@@ -681,6 +1033,31 @@ struct ExploreView: View {
     }
 }
 
+private struct ExploreKeyboardDismissModifier: ViewModifier {
+    let onDrag: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+#if os(iOS)
+        if #available(iOS 16.0, *) {
+            // Do not also force resignFirstResponder from every drag update;
+            // competing interactive and immediate dismissal causes keyboard
+            // animation and appearance flicker.
+            content.scrollDismissesKeyboard(.interactively)
+        } else {
+            content.simultaneousGesture(keyboardDragGesture)
+        }
+#else
+        content.simultaneousGesture(keyboardDragGesture)
+#endif
+    }
+
+    private var keyboardDragGesture: some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .local)
+            .onChanged { _ in onDrag() }
+    }
+}
+
 enum ExploreSearchHistory {
     private static let key = "echo.explore.searchHistory"
 
@@ -694,6 +1071,32 @@ enum ExploreSearchHistory {
         items = Array(items.prefix(8))
         UserDefaults.standard.set(items, forKey: key)
         return items
+    }
+
+    static func remove(_ query: String) -> [String] {
+        let items = load().filter { $0 != query }
+        UserDefaults.standard.set(items, forKey: key)
+        return items
+    }
+
+    static func clear() -> [String] {
+        UserDefaults.standard.removeObject(forKey: key)
+        return []
+    }
+}
+
+/// iOS 15-compatible wrapping chips using a self-sizing adaptive grid.
+private struct ExploreChipFlow<Item: Hashable, Content: View>: View {
+    let items: [Item]
+    @ViewBuilder let content: (Item) -> Content
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8, alignment: .leading)],
+                  alignment: .leading, spacing: 10) {
+            ForEach(items, id: \.self) { item in
+                content(item)
+            }
+        }
     }
 }
 

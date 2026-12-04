@@ -143,7 +143,10 @@ struct PlaylistDetailView: View {
                     )
                     .padding(.horizontal, isCompact ? 6 : Theme.Layout.contentInset - 10)
                     }
-                    .padding(.vertical, isCompact ? 16 : 0)
+                    .padding(.top, isCompact ? 14 : 0)
+                    .padding(.bottom, 10)
+                    .detailContentCard()
+                    .padding(.horizontal, 12)
 
                     if model.isLoadingMore {
                         HStack {
@@ -195,37 +198,34 @@ struct PlaylistDetailView: View {
     // MARK: - Compact (Mobile) Header
 
     private func compactHeader(_ detail: PlaylistDetail) -> some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 14) {
             DetailRecordWall(
                 coverURL: detail.coverImgUrl?.resizedImageURL(512),
                 artworkURLs: DetailRecordWall.artworkURLs(model.tracks.map { $0.album.picUrl }),
                 onOpenCover: { openCover(detail) }
             )
-            .padding(.top, 12)
+            .padding(.top, 4)
 
-            VStack(spacing: 18) {
-                VStack(spacing: 8) {
-                    Text(isLikedList ? String(localized: "我喜欢的音乐") : detail.name)
-                        .font(.system(size: 21, weight: .bold))
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 7) {
+                Text(isLikedList ? String(localized: "我喜欢的音乐") : detail.name)
+                    .font(.system(size: 23, weight: .bold))
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
 
-                    if let creator = detail.creator, !isLikedList {
-                        HStack(spacing: 6) {
-                            CachedAsyncImage(url: creator.avatarUrl?.resizedImageURL(48), animated: false)
-                                .frame(width: 18, height: 18)
-                                .clipShape(Circle())
-                            Text(creator.nickname)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
+                if let creator = detail.creator, !isLikedList {
+                    HStack(spacing: 6) {
+                        CachedAsyncImage(url: creator.avatarUrl?.resizedImageURL(48), animated: false)
+                            .frame(width: 18, height: 18)
+                            .clipShape(Circle())
+                        Text(creator.nickname)
+                            .font(.system(size: 12, weight: .medium))
+                            .lineLimit(1)
                     }
-
-                    Text("\(detail.trackCount) 首 · \(Formatters.playCount(detail.playCount)) 次播放")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
                 }
+
+                Text("\(detail.trackCount) 首 · \(Formatters.playCount(detail.playCount)) 次播放")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(.white.opacity(0.72))
             }
             .multilineTextAlignment(.center)
             .padding(.horizontal, 24)
@@ -237,17 +237,18 @@ struct PlaylistDetailView: View {
                     HStack(spacing: 4) {
                         Text(description.replacingOccurrences(of: "\n", with: " "))
                             .font(.system(size: 11.5))
-                            .foregroundStyle(.secondary)
+                            .foregroundColor(.white.opacity(0.68))
                             .lineLimit(2)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 9))
-                            .foregroundStyle(.tertiary)
+                            .foregroundColor(.white.opacity(0.45))
                     }
+                    .multilineTextAlignment(.center)
                 }
                 .buttonStyle(.plain)
-                .padding(.horizontal, 24)
+                .padding(.horizontal, 28)
                 .sheet(isPresented: $showFullDescription) {
-                    NavigationStack {
+                    NavigationView {
                         ScrollView {
                             Text(description)
                                 .font(.system(size: 14))
@@ -266,15 +267,13 @@ struct PlaylistDetailView: View {
                 }
             }
 
-            // Compact Action Bar
             HStack(spacing: 16) {
                 Button {
                     player.play(tracks: playable.shuffled(), source: .playlist(playlistID),
                                 context: model.detail.map { .playlist(id: playlistID, name: $0.name) })
                 } label: {
                     Image(systemName: "shuffle")
-                        .font(.system(size: 21, weight: .semibold))
-                        .frame(width: 44, height: 44)
+                        .detailCircleSurface()
                 }
                 .buttonStyle(.pressable)
                 .accessibilityLabel("随机播放")
@@ -283,47 +282,50 @@ struct PlaylistDetailView: View {
                     player.play(tracks: playable, source: .playlist(playlistID),
                                 context: model.detail.map { .playlist(id: playlistID, name: $0.name) })
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         Image(systemName: "play.fill")
-                        Text("播放全部 (\(playable.count))")
+                        Text("播放")
                     }
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.black)
+                    .detailPlayPill()
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 13)
-                    .background(.white, in: Capsule())
                 }
                 .buttonStyle(.pressable)
+                .accessibilityLabel("播放全部 \(playable.count) 首")
 
                 favoriteButton(detail, compact: true)
-
-                if isLikedList {
-                    Button {
-                        startHeartbeat()
-                    } label: {
-                        Image(systemName: "heart.circle.fill")
-                            .font(.system(size: 18))
-                            .foregroundStyle(Theme.accent)
-                            .frame(width: 38, height: 38)
-                            .background(.primary.opacity(0.06), in: Circle())
-                    }
-                    .buttonStyle(.pressable)
-                } else if !isOwnPlaylist, account.isLoggedIn {
-                    Button {
-                        toggleSubscribe(detail)
-                    } label: {
-                        Image(systemName: detail.subscribed ? "checkmark" : "plus")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(detail.subscribed ? Theme.accent : .primary)
-                            .frame(width: 38, height: 38)
-                            .background(.primary.opacity(0.06), in: Circle())
-                    }
-                    .buttonStyle(.pressable)
-                    .disabled(isUpdatingSubscription)
-                    .accessibilityLabel(detail.subscribed ? "取消网易云订阅" : "订阅到网易云")
-                }
             }
+            .frame(maxWidth: 430)
             .padding(.horizontal, 20)
+            .padding(.top, 2)
+
+            if isLikedList {
+                Button {
+                    startHeartbeat()
+                } label: {
+                    Label("心动模式", systemImage: "heart.circle")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 32)
+                        .background(Color.white.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.pressable)
+            } else if !isOwnPlaylist, account.isLoggedIn {
+                Button {
+                    toggleSubscribe(detail)
+                } label: {
+                    Label(detail.subscribed ? "已订阅" : "订阅歌单",
+                          systemImage: detail.subscribed ? "checkmark" : "plus")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 32)
+                        .background(Color.white.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.pressable)
+                .disabled(isUpdatingSubscription)
+                .accessibilityLabel(detail.subscribed ? "取消网易云订阅" : "订阅到网易云")
+            }
         }
         .padding(.bottom, 24)
         .foregroundStyle(.white)
@@ -402,18 +404,24 @@ struct PlaylistDetailView: View {
     private func actionRow(_ detail: PlaylistDetail) -> some View {
         HStack(spacing: 10) {
             Button {
+                player.play(tracks: playable.shuffled(), source: .playlist(playlistID),
+                            context: .playlist(id: playlistID, name: detail.name))
+            } label: {
+                Image(systemName: "shuffle")
+                    .detailCircleSurface(size: 40)
+            }
+            .buttonStyle(.pressable)
+            .accessibilityLabel("随机播放")
+
+            Button {
                 player.play(tracks: playable, source: .playlist(playlistID),
                             context: .playlist(id: playlistID, name: detail.name))
             } label: {
-                Label("播放全部", systemImage: "play.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 8)
-                    .background(Theme.accentGradient, in: Capsule())
-                    .shadow(color: Theme.accent.opacity(0.3), radius: 6, y: 2)
+                Label("播放", systemImage: "play.fill")
+                    .detailPlayPill(expanded: false)
             }
             .buttonStyle(.pressable)
+            .accessibilityLabel("播放全部 \(playable.count) 首")
 
             favoriteButton(detail)
 
@@ -483,18 +491,14 @@ struct PlaylistDetailView: View {
         } label: {
             if compact {
                 Image(systemName: favorites.contains(kind: .playlist, source: "wy", providerID: String(detail.id))
-                      ? "bookmark.fill" : "bookmark")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Theme.accent)
-                    .frame(width: 38, height: 38)
-                    .background(.primary.opacity(0.06), in: Circle())
+                      ? "star.fill" : "star")
+                    .detailCircleSurface()
             } else {
                 Label(favorites.contains(kind: .playlist, source: "wy", providerID: String(detail.id))
-                      ? "已收藏到本地" : "收藏到本地", systemImage: "bookmark")
-                    .font(.system(size: 13, weight: .medium))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.primary.opacity(0.06), in: Capsule())
+                      ? "已收藏到本地" : "收藏到本地",
+                      systemImage: favorites.contains(kind: .playlist, source: "wy", providerID: String(detail.id))
+                      ? "star.fill" : "star")
+                    .detailCapsuleSurface()
             }
         }
         .buttonStyle(.pressable)
@@ -568,35 +572,35 @@ struct DetailRecordWall: View {
     }
 
     private var sideURLs: [URL] {
-        Array(artworkURLs.filter { $0 != coverURL }.prefix(4))
+        Array(artworkURLs.filter { $0 != coverURL }.prefix(2))
     }
 
     var body: some View {
         GeometryReader { geometry in
-            let size = min(230, geometry.size.width * 0.48)
+            let mainSize = min(208, max(186, min(geometry.size.width, 430) * 0.5))
             ZStack {
                 ForEach(Array(sideURLs.enumerated()), id: \.offset) { index, url in
-                    sideCover(url, index: index, size: size)
+                    sideCover(url, index: index, size: mainSize)
                 }
-                mainCover(size: size)
+                mainCover(size: mainSize)
             }
-            .frame(width: geometry.size.width, height: geometry.size.height)
+            .frame(width: geometry.size.width, height: 262)
         }
-        .frame(height: 300)
-        .clipped()
+        .frame(height: 262)
+        .frame(maxWidth: 480)
     }
 
     private func sideCover(_ url: URL, index: Int, size: CGFloat) -> some View {
-        let direction: CGFloat = index.isMultiple(of: 2) ? -1 : 1
-        let outer = index >= 2
-        return CachedAsyncImage(url: url)
-            .frame(width: size * 0.88, height: size * 0.88)
+        let direction: CGFloat = index == 0 ? -1 : 1
+        let sideSize = size * 0.74
+        return CachedAsyncImage(url: url, animated: false)
+            .frame(width: sideSize, height: sideSize)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.2), lineWidth: 1))
-            .shadow(color: .black.opacity(0.35), radius: 14, y: 12)
-            .rotationEffect(.degrees(Double(direction) * (outer ? 23 : 12)))
-            .offset(x: direction * size * (outer ? 0.9 : 0.52), y: outer ? 28 : 12)
-            .zIndex(outer ? 0 : 1)
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.16), lineWidth: 0.8))
+            .shadow(color: .black.opacity(0.32), radius: 12, y: 10)
+            .rotationEffect(.degrees(index == 0 ? -10 : 12))
+            .offset(x: direction * size * 0.43, y: 15)
+            .zIndex(1)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -619,9 +623,9 @@ struct DetailRecordWall: View {
     private func cover(size: CGFloat) -> some View {
         CachedAsyncImage(url: coverURL ?? artworkURLs.first)
             .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.35), lineWidth: 1))
-            .shadow(color: .black.opacity(0.4), radius: 22, y: 16)
+            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.white.opacity(0.28), lineWidth: 1))
+            .shadow(color: .black.opacity(0.42), radius: 22, y: 16)
     }
 }
 
@@ -640,36 +644,123 @@ struct DetailArtworkBackground: View {
     let topInset: CGFloat
 
     @State private var colors: ArtworkColors = .fallback
+    @State private var artwork: PlatformImage?
+
+    private var pageBackground: Color {
+        #if os(iOS)
+        return Color(uiColor: .systemBackground)
+        #else
+        return Color(nsColor: .windowBackgroundColor)
+        #endif
+    }
 
     var body: some View {
-        Rectangle()
-            .fill(.background)
+        pageBackground
             .overlay(alignment: .top) {
-                LinearGradient(
-                    colors: [colors.primary, colors.secondary],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .overlay(Color.black.opacity(0.18))
-                .mask {
+                let visibleHeader = max(headerHeight, 380)
+                let totalHeight = visibleHeader + topInset + 230
+                let holdPoint = min(max(visibleHeader / totalHeight, 0.38), 0.78)
+
+                ZStack(alignment: .top) {
+                    GeometryReader { geometry in
+                        Group {
+                            if let artwork {
+                                Image(platformImage: artwork)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: geometry.size.width, height: 430)
+                                    .blur(radius: 28, opaque: true)
+                                    .overlay(Color.black.opacity(0.34))
+                            } else {
+                                LinearGradient(colors: [colors.primary, colors.secondary],
+                                               startPoint: .top, endPoint: .bottom)
+                                    .frame(width: geometry.size.width, height: 430)
+                                    .overlay(Color.black.opacity(0.28))
+                            }
+                        }
+                        .clipped()
+                        .mask {
+                            LinearGradient(stops: [
+                                .init(color: .white, location: 0),
+                                .init(color: .white, location: 0.52),
+                                .init(color: .clear, location: 1)
+                            ], startPoint: .top, endPoint: .bottom)
+                        }
+                    }
+                    .frame(height: 430)
+
                     LinearGradient(stops: [
-                        .init(color: .white, location: 0),
-                        .init(color: .white, location: 0.18),
-                        .init(color: .clear, location: 1)
+                        .init(color: colors.primary.opacity(0.34), location: 0),
+                        .init(color: colors.secondary.opacity(0.88), location: holdPoint * 0.72),
+                        .init(color: colors.secondary, location: holdPoint),
+                        .init(color: pageBackground, location: 1)
+                    ], startPoint: .top, endPoint: .bottom)
+
+                    LinearGradient(stops: [
+                        .init(color: Color.black.opacity(0.30), location: 0),
+                        .init(color: Color.black.opacity(0.08), location: 0.32),
+                        .init(color: Color.black.opacity(0.20), location: holdPoint)
                     ], startPoint: .top, endPoint: .bottom)
                 }
-                .frame(height: max(headerHeight + topInset + 100, viewportHeight * 0.55))
+                .frame(height: totalHeight)
                 .offset(y: -topInset)
+                .animation(.easeInOut(duration: 0.35), value: holdPoint)
             }
             .ignoresSafeArea(edges: [.top, .horizontal])
             .allowsHitTesting(false)
             .task(id: url) {
                 colors = .fallback
+                artwork = nil
                 guard let url, let image = await ImageCache.shared.image(for: url),
                       !Task.isCancelled else { return }
+                let palette = ArtworkPalette.extract(from: image, cacheKey: url.absoluteString)
                 withAnimation(.easeInOut(duration: 0.35)) {
-                    colors = ArtworkPalette.extract(from: image, cacheKey: url.absoluteString)
+                    artwork = image
+                    colors = palette
                 }
+            }
+    }
+}
+
+extension View {
+    func detailCircleSurface(size: CGFloat = 46) -> some View {
+        self
+            .font(.system(size: 19, weight: .semibold))
+            .foregroundColor(.white)
+            .frame(width: size, height: size)
+            .background(Color.white.opacity(0.16), in: Circle())
+            .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8))
+            .contentShape(Circle())
+    }
+
+    func detailPlayPill(expanded: Bool = true) -> some View {
+        self
+            .font(.system(size: 15, weight: .bold))
+            .foregroundColor(.black)
+            .padding(.horizontal, 24)
+            .frame(maxWidth: expanded ? .infinity : nil)
+            .frame(minHeight: 48)
+            .background(Color.white, in: Capsule())
+            .shadow(color: .black.opacity(0.18), radius: 10, y: 5)
+    }
+
+    func detailCapsuleSurface() -> some View {
+        self
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundColor(.white)
+            .padding(.horizontal, 20)
+            .frame(minHeight: 44)
+            .background(Color.white.opacity(0.15), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.13), lineWidth: 0.8))
+    }
+
+    func detailContentCard() -> some View {
+        self
+            .background(.ultraThinMaterial,
+                        in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.8)
             }
     }
 }

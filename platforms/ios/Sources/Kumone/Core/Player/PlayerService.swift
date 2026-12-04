@@ -661,13 +661,15 @@ final class PlayerService: ObservableObject {
 
     private func scheduleLyricResync() {
         lyricResyncTask?.cancel()
+        let generation = resolveGeneration
         lyricResyncTask = Task { @MainActor [weak self] in
             for delay in [0, 300, 800, 1800] as [UInt64] {
                 if delay > 0 {
                     try? await Task.sleep(nanoseconds: delay * 1_000_000)
                     guard !Task.isCancelled else { return }
                 }
-                self?.resyncLyricsToEngine(force: delay == 0)
+                guard let self, generation == self.resolveGeneration else { return }
+                self.resyncLyricsToEngine(force: delay == 0)
             }
         }
     }
@@ -853,7 +855,12 @@ final class PlayerService: ObservableObject {
                 // seek 未到位前锚在目标时间，续播窗口内锚在恢复位置。
                 var lyricSample = seconds
                 if let target = self.pendingLyricSeek {
-                    if abs(seconds - target) <= 1.0 || Date() > self.pendingLyricSeekDeadline {
+                    // Old AVPlayer items keep reporting their pre-seek position
+                    // while a seek is in flight. Only release the target after
+                    // the seek completion (or its timeout), never merely because
+                    // the old sample happens to be within one second of it.
+                    if !self.seekInFlight,
+                       abs(seconds - target) <= 0.35 || Date() > self.pendingLyricSeekDeadline {
                         self.clearPendingLyricSeek()
                     } else {
                         lyricSample = target
@@ -1360,13 +1367,23 @@ final class PlayerService: ObservableObject {
                     // （流媒体常按最近关键帧落点，目标与真实位置能差零点几秒）。
                     if let target = self.pendingLyricSeek {
                         let landed = self.engine.currentTime().seconds
-                        let resolved = (landed.isFinite && abs(landed - target) <= 3) ? landed : target
-                        self.clearPendingLyricSeek()
-                        self.lyricClock.reanchor(to: resolved, rate: self.lyricClockRate)
+                        let nearTarget = landed.isFinite && abs(landed - target) <= 0.75
+                        if nearTarget || Date() > self.pendingLyricSeekDeadline {
+                            let resolved = nearTarget ? landed : target
+                            self.clearPendingLyricSeek()
+                            self.lyricClock.reanchor(to: resolved, rate: self.lyricClockRate)
+                        } else {
+                            // The completion can arrive before the decoder has
+                            // actually moved. Keep the requested position until
+                            // periodic sampling observes the new item time.
+                            self.lyricClock.reanchor(to: target, rate: 0)
+                        }
                         self.updateLyricsCursor(at: self.lyricReferenceTime)
                         self.lyricsCursor.markNeedsRedraw()
                     }
-                    self.scheduleLyricResync()
+                    if self.pendingLyricSeek == nil {
+                        self.scheduleLyricResync()
+                    }
                     let completions = self.queuedSeekCompletions
                     self.queuedSeekCompletions = []
                     completions.forEach { $0() }
