@@ -962,6 +962,7 @@ final class PlayerService: ObservableObject {
             engine.play()
             engine.rate = playbackRate
             isPlaying = true
+            syncLyrics(at: pendingLyricSeek ?? livePlaybackTime)
             NowPlayingManager.shared.updateElapsed(progress, rate: Double(playbackRate))
         @unknown default:
             break
@@ -1096,6 +1097,7 @@ final class PlayerService: ObservableObject {
         engine.play()
         engine.rate = playbackRate
         isPlaying = true
+        syncLyrics(at: pendingLyricSeek ?? livePlaybackTime)
         NowPlayingManager.shared.updateElapsed(progress, rate: Double(playbackRate))
         persistState()
         return true

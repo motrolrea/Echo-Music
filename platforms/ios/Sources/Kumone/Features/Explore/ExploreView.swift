@@ -132,7 +132,7 @@ final class ExploreViewModel: ObservableObject {
         }
 
         do {
-            let result: [LXPlaylistSummary]
+            var result: [LXPlaylistSummary]
             if selectedCategory == "推荐" && page == 1 {
                 // A request that comes back empty right after a platform switch is usually a transient miss:
                 // try again a couple of times before showing an error.
@@ -196,6 +196,22 @@ final class ExploreViewModel: ObservableObject {
                 }
                 result = try await LXCatalogService.searchSonglists(keyword, platform: platform,
                                                                      page: page, limit: 30)
+            }
+
+            // Qishui's playlist index is much thinner than its song search.
+            // For genre chips, show the matching songs directly instead of a
+            // single synthetic search-result card or an empty error page.
+            if platform == .sd, selectedCategory != "推荐", page == 1, tracks.isEmpty {
+                let keyword = selectedCategory == "最热" ? "热门"
+                    : selectedCategory == "最新" ? "最新" : selectedCategory
+                let categoryTracks = (try? await QishuiCatalogService.search(keyword, limit: 30)) ?? []
+                guard generation == requestGeneration else { return }
+                if !categoryTracks.isEmpty {
+                    tracks = categoryTracks
+                    if result.count == 1, result.first?.id.hasPrefix("search:") == true {
+                        result = []
+                    }
+                }
             }
 
             guard generation == requestGeneration else { return }
@@ -273,8 +289,8 @@ struct ExploreView: View {
                 } else {
                     if model.platform == .sd || !filteredOfficial.isEmpty || !model.tracks.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
-                    if model.platform == .sd {
-                        // 汽水场景用封面轮播卡片，和推荐页保持一致；卡片下不再显示「汽水音乐」。
+                    if model.platform == .sd, model.selectedCategory == "推荐" {
+                        // 场景电台只属于推荐首页，分类结果不混入无关内容。
                         QishuiSceneRadio(title: "汽水场景")
                     } else if !filteredOfficial.isEmpty {
                         Shelf(title: "官方推荐歌单", rowHeight: 208) {
@@ -294,7 +310,9 @@ struct ExploreView: View {
 
                     if !model.tracks.isEmpty {
                         HStack(alignment: .center, spacing: 10) {
-                            Text(model.platform == .sd ? "汽水推荐歌曲" : "\(model.platform.displayName) 热门歌曲")
+                            Text(model.platform == .sd
+                                 ? (model.selectedCategory == "推荐" ? "汽水推荐歌曲" : "\(model.selectedCategory)歌曲")
+                                 : "\(model.platform.displayName) 热门歌曲")
                                 .font(.title2.weight(.semibold))
                             Spacer(minLength: 0)
                             #if os(iOS)
@@ -307,8 +325,8 @@ struct ExploreView: View {
                             .padding(.horizontal, Theme.Layout.contentInset - 10)
                     }
 
-                    // 汽水没有歌单广场：精选页用官方搜索补两条风格内容。
-                    if model.platform == .sd {
+                    // 推荐页的补充栏目只属于推荐；分类页直接显示分类歌曲。
+                    if model.platform == .sd, model.selectedCategory == "推荐" {
                         QishuiDiscoverySection(keyword: "华语", title: "华语精选")
                         QishuiDiscoverySection(keyword: "新歌", title: "新歌速递")
                     }
