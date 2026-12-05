@@ -669,16 +669,30 @@ enum QishuiCatalogService {
     }
 
     private static func searchRows(_ root: [String: Any]) -> [[String: Any]] {
+        // 汽水 PC 搜索把结果放在 result_groups: [{id: "tracks", data: [...]}]，
+        // 不是 search_results。之前只认后者，导致搜索永远解析为空。
+        if let rows = groupedTrackRows(root) { return rows }
         let direct = QishuiFields.objects(root["search_results"])
         if !direct.isEmpty { return direct }
         let results = QishuiFields.objects(root["results"])
         if !results.isEmpty { return results }
         if let data = root["data"] as? [String: Any] {
+            if let rows = groupedTrackRows(data) { return rows }
             let nested = QishuiFields.objects(data["search_results"])
             if !nested.isEmpty { return nested }
             return QishuiFields.objects(data["results"])
         }
         return []
+    }
+
+    private static func groupedTrackRows(_ root: [String: Any]) -> [[String: Any]]? {
+        for group in QishuiFields.objects(root["result_groups"]) {
+            guard let id = QishuiFields.text(group["id"]),
+                  id == "tracks" || id.hasPrefix("track") else { continue }
+            let rows = QishuiFields.objects(group["data"])
+            if !rows.isEmpty { return rows }
+        }
+        return nil
     }
 
     private static func track(fromResource row: [String: Any]) -> Track? {

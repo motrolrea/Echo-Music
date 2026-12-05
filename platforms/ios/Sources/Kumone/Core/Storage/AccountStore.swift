@@ -1,4 +1,4 @@
-﻿import Foundation
+import Foundation
 
 /// Account state used for optional metadata synchronisation.
 ///

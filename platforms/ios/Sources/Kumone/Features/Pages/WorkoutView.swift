@@ -1,4 +1,4 @@
-﻿#if os(iOS)
+#if os(iOS)
 import HealthKit
 import CoreLocation
 import MapKit

@@ -378,6 +378,7 @@ struct ExploreView: View {
             .modifier(BeansScrollCollapseTracker())
         }
         .coordinateSpace(name: BeansScrollCollapse.coordinateSpace)
+        .modifier(BeansScrollCollapseScrollModifier())
         .modifier(ExploreKeyboardDismissModifier(onDrag: dismissSearchKeyboard))
         .onReceive(NotificationCenter.default.publisher(for: .exploreFocusSearch)) { _ in
             // 精选页下滑后点搜索小球：打开和顶栏共用查询/结果的独立全屏搜索。
@@ -543,8 +544,8 @@ struct ExploreView: View {
         .padding(.horizontal, 12)
         .frame(height: 38)
         .frame(maxWidth: .infinity)
-        // 焦点变化只改变键盘，不切换材质、色彩方案或背景，避免键盘明暗闪变。
-        .background(.ultraThinMaterial, in: Capsule())
+        // 只用一层固定自适应底色：材质层会随键盘/滚动背景重新采样，
+        // 表现为输入框和键盘明暗来回跳变。
         .background(searchFieldBackgroundColor, in: Capsule())
         .overlay { Capsule().strokeBorder(.white.opacity(0.22), lineWidth: 0.8) }
         .accessibilityElement(children: .combine)
@@ -1065,10 +1066,9 @@ private struct ExploreKeyboardDismissModifier: ViewModifier {
     func body(content: Content) -> some View {
 #if os(iOS)
         if #available(iOS 16.0, *) {
-            // Do not also force resignFirstResponder from every drag update;
-            // competing interactive and immediate dismissal causes keyboard
-            // animation and appearance flicker.
-            content.scrollDismissesKeyboard(.interactively)
+            // 交互式收起会让键盘跟着手指重绘，和底栏/安全区动画叠加时
+            // 键盘明暗会闪变；直接收起一次即可，避免双重动画竞争。
+            content.scrollDismissesKeyboard(.immediately)
         } else {
             content.simultaneousGesture(keyboardDragGesture)
         }

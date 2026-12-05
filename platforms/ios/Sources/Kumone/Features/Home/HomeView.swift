@@ -390,6 +390,7 @@ struct HomeView: View {
             }
             .scrollBounceBehavior(.always)
             .coordinateSpace(name: BeansScrollCollapse.coordinateSpace)
+            .modifier(BeansScrollCollapseScrollModifier())
         }
         .navigationTitle("推荐")
         #if os(iOS)

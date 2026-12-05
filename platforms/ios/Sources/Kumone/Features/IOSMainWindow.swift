@@ -1282,6 +1282,12 @@ final class BottomBarCollapseStore: ObservableObject {
         setCollapsed(false)
     }
 
+    /// 下滑迷你播放器：直接收起底栏。滚回顶部时 update(offset:) 会再展开。
+    func collapseByUser() {
+        userExpanded = false
+        setCollapsed(true)
+    }
+
     private func setCollapsed(_ value: Bool) {
         guard value != isCollapsed else { return }
         withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
@@ -1290,18 +1296,39 @@ final class BottomBarCollapseStore: ObservableObject {
     }
 }
 
-/// 放在各页 ScrollView 内容上，读取滚动偏移并驱动底栏折叠
+/// 放在各页 ScrollView 内容上，读取滚动偏移并驱动底栏折叠。
+/// iOS 18 起改用 `onScrollGeometryChange`（见 `BeansScrollCollapseScrollModifier`），
+/// 因为 LazyVStack 的 background 几何在滚动中并不可靠，精选页会永远停在展开态。
 struct BeansScrollCollapseTracker: ViewModifier {
     func body(content: Content) -> some View {
-        content.background {
-            GeometryReader { proxy in
-                let minY = proxy.frame(in: .named(BeansScrollCollapse.coordinateSpace)).minY
-                Color.clear
-                    .onAppear { BottomBarCollapseStore.shared.update(offset: -minY) }
-                    .onChange(of: minY) { value in
-                        BottomBarCollapseStore.shared.update(offset: -value)
-                    }
+        if #available(iOS 18.0, *) {
+            content
+        } else {
+            content.background {
+                GeometryReader { proxy in
+                    let minY = proxy.frame(in: .named(BeansScrollCollapse.coordinateSpace)).minY
+                    Color.clear
+                        .onAppear { BottomBarCollapseStore.shared.update(offset: -minY) }
+                        .onChange(of: minY) { value in
+                            BottomBarCollapseStore.shared.update(offset: -value)
+                        }
+                }
             }
+        }
+    }
+}
+
+/// 挂在 ScrollView 本身，用系统滚动几何驱动底栏折叠（iOS 18+）。
+struct BeansScrollCollapseScrollModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top
+            } action: { _, offset in
+                BottomBarCollapseStore.shared.update(offset: offset)
+            }
+        } else {
+            content
         }
     }
 }
@@ -1335,14 +1362,57 @@ private struct MiniPlayerAccessoryModifier: ViewModifier {
                 if isActive && !hidesPlayer {
                     // Explore keeps the full transport visible while its
                     // search control expands; other tabs use the compact dock.
-                    let collapsed = tabBarMinimizes && bottomCollapse.isCollapsed && !isExploreTab
-                    IOSMiniPlayerBar(presentation: collapsed ? .collapsed : .legacyOverlay)
-                        .nowPlayingTransitionSource(in: transitionNamespace)
-                        .environment(\.colorScheme, colorScheme)
+                    let collapsed = tabBarMinimizes && bottomCollapse.isCollapsed
+                    if collapsed && isExploreTab {
+                        // 精选页滑下去后：完整播放器 + 展开的搜索横条，
+                        // 与旧系统折叠态的底部 dock 保持同一套观感。
+                        VStack(spacing: 8) {
+                            IOSMiniPlayerBar(presentation: .legacyOverlay)
+                                .nowPlayingTransitionSource(in: transitionNamespace)
+                                .environment(\.colorScheme, colorScheme)
+                            ExploreSearchPill()
+                                .environment(\.colorScheme, colorScheme)
+                        }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    } else {
+                        IOSMiniPlayerBar(presentation: collapsed ? .collapsed : .legacyOverlay)
+                            .nowPlayingTransitionSource(in: transitionNamespace)
+                            .environment(\.colorScheme, colorScheme)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                    }
                 }
             }
+    }
+}
+
+/// iOS 26 精选页收起后的搜索横条。点击进入精选自己的半屏搜索。
+private struct ExploreSearchPill: View {
+    var body: some View {
+        Button {
+            Haptics.tap()
+            NotificationCenter.default.post(name: .exploreFocusSearch, object: nil)
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 17, weight: .semibold))
+                Text("搜索歌曲、歌单或歌手")
+                    .font(.system(size: 14, weight: .medium))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 18)
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+            .compatGlass(interactive: true, in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("搜索精选音乐")
     }
 }
 
@@ -1377,6 +1447,7 @@ struct IOSMiniPlayerBar: View {
     }
 
     @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var bottomCollapse = BottomBarCollapseStore.shared
     @AppStorage("moumusic.miniPlayerSwipeTracks") private var swipeTracksEnabled = true
     let presentation: Presentation
     /// 横滑时整条迷你播放器跟手位移，松手后整框滑出、下一首从另一侧滑入。
@@ -1597,6 +1668,12 @@ struct IOSMiniPlayerBar: View {
                     withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
                         dragOffset = 0
                     }
+                }
+                // 下滑迷你播放器收起底栏：精选页会同时把搜索小球展开成横条。
+                if dy > 26, !bottomCollapse.isCollapsed {
+                    Haptics.tap()
+                    bottomCollapse.collapseByUser()
+                    return
                 }
                 guard NowPlayingPresentationMetrics.shouldExpandFromMiniPlayer(
                     translation: dy,

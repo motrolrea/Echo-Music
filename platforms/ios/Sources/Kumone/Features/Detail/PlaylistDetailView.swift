@@ -644,81 +644,32 @@ struct DetailArtworkBackground: View {
     let topInset: CGFloat
 
     @State private var colors: ArtworkColors = .fallback
-    @State private var artwork: PlatformImage?
 
-    private var pageBackground: Color {
-        #if os(iOS)
-        return Color(uiColor: .systemBackground)
-        #else
-        return Color(nsColor: .windowBackgroundColor)
-        #endif
-    }
-
+    /// 与 Moumusic 播放页的封面背景同一套做法：封面取主色/辅色，
+    /// 铺满整屏的对角渐变 + 左上柔光 + 底部压暗，不再用固定 430pt
+    /// 的模糊图拼接页面背景（那会在下滑时露出明显接缝）。
     var body: some View {
-        pageBackground
-            .overlay(alignment: .top) {
-                let visibleHeader = max(headerHeight, 380)
-                let totalHeight = visibleHeader + topInset + 230
-                let holdPoint = min(max(visibleHeader / totalHeight, 0.38), 0.78)
-
-                ZStack(alignment: .top) {
-                    GeometryReader { geometry in
-                        Group {
-                            if let artwork {
-                                Image(platformImage: artwork)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: geometry.size.width, height: 430)
-                                    .blur(radius: 28, opaque: true)
-                                    .overlay(Color.black.opacity(0.34))
-                            } else {
-                                LinearGradient(colors: [colors.primary, colors.secondary],
-                                               startPoint: .top, endPoint: .bottom)
-                                    .frame(width: geometry.size.width, height: 430)
-                                    .overlay(Color.black.opacity(0.28))
-                            }
-                        }
-                        .clipped()
-                        .mask {
-                            LinearGradient(stops: [
-                                .init(color: .white, location: 0),
-                                .init(color: .white, location: 0.52),
-                                .init(color: .clear, location: 1)
-                            ], startPoint: .top, endPoint: .bottom)
-                        }
-                    }
-                    .frame(height: 430)
-
-                    LinearGradient(stops: [
-                        .init(color: colors.primary.opacity(0.34), location: 0),
-                        .init(color: colors.secondary.opacity(0.88), location: holdPoint * 0.72),
-                        .init(color: colors.secondary, location: holdPoint),
-                        .init(color: pageBackground, location: 1)
-                    ], startPoint: .top, endPoint: .bottom)
-
-                    LinearGradient(stops: [
-                        .init(color: Color.black.opacity(0.30), location: 0),
-                        .init(color: Color.black.opacity(0.08), location: 0.32),
-                        .init(color: Color.black.opacity(0.20), location: holdPoint)
-                    ], startPoint: .top, endPoint: .bottom)
-                }
-                .frame(height: totalHeight)
-                .offset(y: -topInset)
-                .animation(.easeInOut(duration: 0.35), value: holdPoint)
-            }
-            .ignoresSafeArea(edges: [.top, .horizontal])
-            .allowsHitTesting(false)
-            .task(id: url) {
-                colors = .fallback
-                artwork = nil
-                guard let url, let image = await ImageCache.shared.image(for: url),
-                      !Task.isCancelled else { return }
-                let palette = ArtworkPalette.extract(from: image, cacheKey: url.absoluteString)
-                withAnimation(.easeInOut(duration: 0.35)) {
-                    artwork = image
-                    colors = palette
-                }
-            }
+        ZStack {
+            LinearGradient(colors: [colors.primary, colors.secondary],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            RadialGradient(colors: [.white.opacity(0.12), .clear],
+                           center: .topLeading, startRadius: 0, endRadius: 700)
+            LinearGradient(stops: [
+                .init(color: .black.opacity(0.22), location: 0),
+                .init(color: .clear, location: 0.45),
+                .init(color: .black.opacity(0.28), location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .animation(.easeInOut(duration: 0.5), value: colors)
+        .task(id: url) {
+            colors = .fallback
+            guard let url, let image = await ImageCache.shared.image(for: url),
+                  !Task.isCancelled else { return }
+            let palette = ArtworkPalette.extract(from: image, cacheKey: url.absoluteString)
+            withAnimation(.easeInOut(duration: 0.5)) { colors = palette }
+        }
     }
 }
 

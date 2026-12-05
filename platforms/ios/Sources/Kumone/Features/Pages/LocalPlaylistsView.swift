@@ -1,4 +1,4 @@
-﻿import SwiftUI
+import SwiftUI
 import UniformTypeIdentifiers
 
 struct LocalPlaylistsView: View {
@@ -85,6 +85,7 @@ struct LocalPlaylistsView: View {
             .modifier(BeansScrollCollapseTracker())
         }
         .coordinateSpace(name: BeansScrollCollapse.coordinateSpace)
+        .modifier(BeansScrollCollapseScrollModifier())
         .navigationTitle("本地歌单")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {

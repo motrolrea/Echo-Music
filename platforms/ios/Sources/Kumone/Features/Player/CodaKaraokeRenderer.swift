@@ -1157,7 +1157,7 @@ final class KaraokeLineView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        content.draw(in: bounds.insetBy(dx: 8, dy: 8), context: context, at: PlayerService.shared.lyricDisplayTime + SettingsManager.shared.effectiveLyricsOffset)
+        content.draw(in: bounds.insetBy(dx: 8, dy: 8), context: context, at: PlayerService.shared.karaokeTime + SettingsManager.shared.effectiveLyricsOffset)
     }
 
     private func startDisplayLink() {
@@ -1179,7 +1179,7 @@ final class KaraokeLineView: NSView {
         let now = CACurrentMediaTime()
         // The drawing surface ticks independently of SwiftUI layout.
         guard now - lastDraw >= 1.0 / 30 else { return }
-        guard content.wipeHasMoved(at: PlayerService.shared.lyricDisplayTime + SettingsManager.shared.effectiveLyricsOffset) else { return }
+        guard content.wipeHasMoved(at: PlayerService.shared.karaokeTime + SettingsManager.shared.effectiveLyricsOffset) else { return }
         lastDraw = now
         needsDisplay = true
     }
@@ -1293,7 +1293,7 @@ final class KaraokeLineView: UIView {
         // Core Text draws bottom-up; UIKit hands over a top-down context.
         context.translateBy(x: 0, y: bounds.height)
         context.scaleBy(x: 1, y: -1)
-        content.draw(in: bounds.insetBy(dx: 8, dy: 8), context: context, at: PlayerService.shared.lyricDisplayTime + SettingsManager.shared.effectiveLyricsOffset)
+        content.draw(in: bounds.insetBy(dx: 8, dy: 8), context: context, at: PlayerService.shared.karaokeTime + SettingsManager.shared.effectiveLyricsOffset)
         context.restoreGState()
     }
 
@@ -1315,7 +1315,7 @@ final class KaraokeLineView: UIView {
     fileprivate func step(_ link: CADisplayLink) {
         let now = CACurrentMediaTime()
         guard now - lastDraw >= 1.0 / 30 else { return }
-        guard content.wipeHasMoved(at: PlayerService.shared.lyricDisplayTime + SettingsManager.shared.effectiveLyricsOffset) else { return }
+        guard content.wipeHasMoved(at: PlayerService.shared.karaokeTime + SettingsManager.shared.effectiveLyricsOffset) else { return }
         lastDraw = now
         setNeedsDisplay()
     }

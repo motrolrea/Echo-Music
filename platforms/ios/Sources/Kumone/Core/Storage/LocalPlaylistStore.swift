@@ -1,4 +1,4 @@
-﻿import Foundation
+import Foundation
 import Combine
 
 struct LocalPlaylist: Codable, Hashable, Identifiable {

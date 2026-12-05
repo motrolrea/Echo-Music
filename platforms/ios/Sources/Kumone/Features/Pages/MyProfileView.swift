@@ -76,6 +76,7 @@ struct MyProfileView: View {
                     .modifier(BeansScrollCollapseTracker())
                 }
                 .coordinateSpace(name: BeansScrollCollapse.coordinateSpace)
+                .modifier(BeansScrollCollapseScrollModifier())
                 .scrollIndicators(.hidden)
             }
         }
